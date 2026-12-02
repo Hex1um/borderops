@@ -140,10 +140,12 @@ class Player {
   effRecoilMul(){ const w=this.activeWeapon; return w&&w.stats&&w.stats.recoil ? (1 - w.stats.recoil/100) : 1; }
 
   /* ----------------------------- 升级 ----------------------------- */
-  // 成长曲线：55*lv^1.5 + 45*lv，前期线性化的早期补偿让升级更快
+  /* 成长曲线：baseXP*lv^xpExp + xpLinear*lv，前期线性化的早期补偿让升级更快。
+     v0.38.1：系数改读 CFG.level —— 之前是硬编码字面量，配置里的同名字段从未生效。 */
   xpNeeded(){
     const lv=this.level;
-    const base=55*Math.pow(lv,1.5)+45*lv;
+    const L=CFG.level;
+    const base=L.baseXP*Math.pow(lv,L.xpExp)+L.xpLinear*lv;
     const early = lv<15 ? 0.18+0.06*(lv-1) : 1;
     return Math.round(base*early);
   }

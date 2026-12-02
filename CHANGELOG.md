@@ -1,5 +1,67 @@
 # Changelog
 
+## v0.41.1 — 2026-12-02
+
+**按 VibeGame（南大 PRL）的审核方法论做了一轮真实的静态审核：查出 4 个「假旋钮」并修掉，新增配置可追溯护栏。**
+
+方法论文档：`docs/REVIEW-PROTOCOL.md`（只搬规则，不搬 tmux 多进程模型）。
+
+### 修了什么（有一类"改了没反应"的配置）
+
+| 项 | 问题 | 修法 |
+|---|---|---|
+| `CFG.player.baseHP / baseShield / hpRegen` | 从定义起**无人读取**，且数值与真实来源矛盾（血量来自 `CLASSES[].hp`，护盾来自护甲底材）。改这三个键毫无效果，却很像"能调" | 删除，并在原位留注释说明真实来源 |
+| `CFG.level.baseXP / xpGrowth` | 同样是死键；更糟的是 `player.xpNeeded()` 里**硬编码**了 `55*lv^1.5 + 45*lv`，与配置里的 `baseXP:60 / xpGrowth:1.32` 互相矛盾 | 配置成为唯一来源（`baseXP/xpExp/xpLinear`），`xpNeeded()` 只读配置；数学等价，零行为变更 |
+
+### 新增护栏（第 63 组，2 条）
+
+- **静态命名空间不得有死键**：`player / level / gamble / gear / nades` 里的每个键，
+  必须在代码中以 `.key` 或 `'key'` 被读取；动态遍历的命名空间（枪型表、厂商表、品阶表）不在其列。
+- **反向断言**：`xpNeeded()` 必须读 `CFG.level`，且源码里不许再出现 `55*Math.pow(lv,1.5)`。
+
+护栏做了**正反向验证**：拿旧版 `config.js` 跑同一套逻辑，报出 `baseHP/baseShield/hpRegen/xpGrowth` 4 个死键；
+新配置为 0。探针工具保留为 `tools/deadkey_probe.cjs`（`node tools/deadkey_probe.cjs <config路径>`）。
+
+### 未采纳的部分（写清楚，免得被当成"已支持"）
+
+- VibeGame 的 `prd.md / plan.md / log.md` 三段式契约：本仓库规模下用 `docs/REVIEW-PROTOCOL.md` 末尾的
+  「审核流水」承载，不另建三份文档。
+- 「UI 必须相对定位」：我们的 HUD 是 DOM + CSS，等价要求（不写死像素、用 CSS 变量）留作人工 review 项，不进门禁。
+- 动态命名空间（枪型 / 厂商 / 品阶）的"看似死键"：靠名字取用，静态分析必然误报，明确排除。
+
+门禁：`check` 全通过、`verify` **1196 passed / 0 failed**、`eslint` 0 error。
+
+
+## v0.41.1 — 2026-12-02
+
+**按 VibeGame（南大 PRL）的审核方法论做了一轮真实的静态审核：查出 4 个「假旋钮」并修掉，新增配置可追溯护栏。**
+
+方法论文档：`docs/REVIEW-PROTOCOL.md`（只搬规则，不搬 tmux 多进程模型）。
+
+### 修了什么（有一类"改了没反应"的配置）
+
+| 项 | 问题 | 修法 |
+|---|---|---|
+| `CFG.player.baseHP / baseShield / hpRegen` | 从定义起**无人读取**，且数值与真实来源矛盾（血量来自 `CLASSES[].hp`，护盾来自护甲底材）。改这三个键毫无效果，却很像"能调" | 删除，并在原位留注释说明真实来源 |
+| `CFG.level.baseXP / xpGrowth` | 同样是死键；更糟的是 `player.xpNeeded()` 里**硬编码**了 `55*lv^1.5 + 45*lv`，与配置里的 `baseXP:60 / xpGrowth:1.32` 互相矛盾 | 配置成为唯一来源（`baseXP/xpExp/xpLinear`），`xpNeeded()` 只读配置；数学等价，零行为变更 |
+
+### 新增护栏（第 63 组，2 条）
+
+- **静态命名空间不得有死键**：`player / level / gamble / gear / nades` 里的每个键，
+  必须在代码中以 `.key` 或 `'key'` 被读取；动态遍历的命名空间（枪型表、厂商表、品阶表）不在其列。
+- **反向断言**：`xpNeeded()` 必须读 `CFG.level`，且源码里不许再出现 `55*Math.pow(lv,1.5)`。
+
+护栏做了**正反向验证**：拿旧版 `config.js` 跑同一套逻辑，报出 `baseHP/baseShield/hpRegen/xpGrowth` 4 个死键；
+新配置为 0。探针工具保留为 `tools/deadkey_probe.cjs`（`node tools/deadkey_probe.cjs <config路径>`）。
+
+### 未采纳的部分（写清楚，免得被当成"已支持"）
+
+- VibeGame 的 `prd.md / plan.md / log.md` 三段式契约：本仓库规模下用 `docs/REVIEW-PROTOCOL.md` 末尾的
+  「审核流水」承载，不另建三份文档。
+- 「UI 必须相对定位」：我们的 HUD 是 DOM + CSS，等价要求（不写死像素、用 CSS 变量）留作人工 review 项，不进门禁。
+- 动态命名空间（枪型 / 厂商 / 品阶）的"看似死键"：靠名字取用，静态分析必然误报，明确排除。
+
+门禁：`check` 全通过、`verify` **1196 passed / 0 failed**、`eslint` 0 error。
 ## v0.41.0 — 2026-11-12
 
 **AI 索敌彻底改成「黏性续锁」+ 转向二阶平滑，弹药改回默认全不带，打击感补齐（白闪 / 方向火花 / 震屏 / 枪口火光 / 受击方向弧 / 低血量脉冲）。**

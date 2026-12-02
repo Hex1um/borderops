@@ -7,7 +7,7 @@
  * ========================================================================= */
 
 const CFG = {
-  version: "0.41.0",
+  version: "0.41.1",
   name: "边境行动",
   en: "BORDER OPS",
   // 界面开关（其他模式代码仍保留，只是不显示入口）
@@ -23,21 +23,25 @@ const CFG = {
   // 画布逻辑分辨率基准（实际按窗口缩放）
   worldTile: 64,
   // 玩家基础
+  /* v0.38.1：删掉 baseHP / baseShield / hpRegen —— 三个键从定义起就没人读过，
+     且数值与真实来源矛盾（血量来自 CLASSES[].hp，护盾来自护甲底材）。
+     留着只会让人误以为「改这里就能调血量」。 */
   player: {
     radius: 16,
-    baseHP: 100,
-    baseShield: 50,
     shieldDelay: 3.0,      // 无防弹插板时的兜底整备延迟
     shieldRegen: 12,       // 无防弹插板时的兜底整备速度
-    hpRegen: 0,            // 基础不回血
     speed: 230,            // px/s
     pickupRange: 70,
     abilityCD: 12,         // 战术动作冷却（秒）
   },
   // 升级
+  /* v0.38.1：曲线参数原先只写在 player.xpNeeded() 里（55*lv^1.5 + 45*lv），
+     而这里的 baseXP:60 / xpGrowth:1.32 从没被读取 —— 两份数值互相矛盾。
+     现在配置是唯一来源，player.xpNeeded() 只读这三个键。 */
   level: {
-    baseXP: 60,
-    xpGrowth: 1.32,
+    baseXP: 55,            // baseXP * lv^xpExp
+    xpExp: 1.5,
+    xpLinear: 45,          // + xpLinear * lv
     skillPointsPerLevel: 1,
     maxLevel: Infinity,   // 等级不设上限：持续变强，技能点持续投放
   },

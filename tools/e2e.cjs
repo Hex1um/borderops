@@ -12,7 +12,7 @@
  *   CI 与本地都需要「起服务 → 等就绪 → 跑 → 关」这套顺序，写在 Python 里会让
  *   脚本同时管进程和断言两件事；放在 Node 里则复用 server.js 的同一套启动参数。
  * ========================================================================= */
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -77,7 +77,31 @@ async function waitReady(base, timeoutMs) {
   }
   console.log(`[e2e] 就绪：${base}`);
 
-  const py = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  /* v0.38.1：Python 解释器可能有多份（系统 / venv / uv tool），不一定都装了 playwright。
+     装错那份时报错是「ModuleNotFoundError: playwright」，很容易被误读成「脚本坏了」。
+     这里自动挑一个能 import playwright 的：PYTHON（显式指定，优先级最高）→ python → python3 → py。 */
+  const candidates = [];
+  if (process.env.PYTHON) candidates.push(process.env.PYTHON);
+  candidates.push(process.platform === 'win32' ? 'python' : 'python3', 'python', 'python3');
+  const seen = new Set();
+  let py = null;
+  let firstError = null;
+  for (const cand of candidates) {
+    if (seen.has(cand)) continue;
+    seen.add(cand);
+    const probe = spawnSync(cand, ['-c', 'import playwright'], { encoding: 'utf8' });
+    if (probe.status === 0) { py = cand; break; }
+    if (!firstError) firstError = cand;
+  }
+  if (!py) {
+    console.error('[e2e] 找不到装了 playwright 的 Python 解释器（试过：' + [...seen].join(', ') + '）。');
+    console.error('      修：python -m pip install playwright && python -m playwright install chromium');
+    console.error('      或用 PYTHON=/path/to/python.exe 指定。');
+    cleanup();
+    process.exit(1);
+  }
+  console.log('[e2e] 解释器：' + py + (firstError && firstError !== py ? '（已跳过未装 playwright 的 ' + firstError + '）' : ''));
+
   const args = [path.join(ROOT, 'playwright_smoke.py')];
   const env = Object.assign({}, process.env, {
     BO_BASE: base,

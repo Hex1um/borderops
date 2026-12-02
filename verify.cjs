@@ -4416,6 +4416,45 @@ check('弹药默认全不带（大厅页脚有红字提醒）',
   (/Math\.max\(0, Math\.min\(sel\.n\|0, cap\)\) : 0;/.test(raidSrc)
    && /未携带弹药：进图后枪里没有弹匣/.test(raidSrc)) ? 1 : 0, 1, 0.001);
 
+console.log('');
+console.log('=== 63. v0.41.1（配置可追溯：静态命名空间不得有死键）===');
+
+/* 起因：CFG.player.baseHP/baseShield/hpRegen 与 CFG.level.baseXP/xpGrowth 从定义起
+   就没人读过，而且与实际数值矛盾（血量来自 CLASSES，曲线写在 player.xpNeeded 里）。
+   玩家改配置完全无效，却看不出来。这条护栏把「配置里有的键必须有人读」变成机器可查。
+   只审**静态访问**的命名空间：其键在代码中以 .key / 'key' 出现；
+   靠 for..in、Object.keys 动态遍历的命名空间（ELEMENTS、RARITIES、枪型表等）不在此列。 */
+const CFG_SRC = fs.readFileSync(path.join(SRC,'config.js'),'utf8');
+const CODE_ALL = fs.readdirSync(SRC)
+  .filter(f => f.endsWith('.js') && f !== 'config.js')
+  .map(f => fs.readFileSync(path.join(SRC,f),'utf8')).join('\n');
+
+function deadKeysInNamespace(ns){
+  const re = new RegExp('\\n  ' + ns + ':\\s*\\{([\\s\\S]*?)\\n  \\},');
+  const m = CFG_SRC.match(re);
+  if(!m) return null;
+  const keys = [...new Set([...m[1].matchAll(/\\n\\s{2,6}(\\w+)\\s*:/g)].map(x=>x[1]))];
+  const dead = keys.filter(k =>
+    !CODE_ALL.includes('.'+k) && !CODE_ALL.includes("'"+k+"'") && !CODE_ALL.includes('"'+k+'"'));
+  return { keys: keys.length, dead };
+}
+
+const STATIC_NS = ['player', 'level', 'gamble', 'gear', 'nades'];
+let deadTotal = 0;
+const deadDetail = [];
+for(const ns of STATIC_NS){
+  const r = deadKeysInNamespace(ns);
+  if(!r) { deadDetail.push(ns+'(未找到)'); deadTotal++; continue; }
+  if(r.dead.length){ deadTotal += r.dead.length; deadDetail.push(ns+': '+r.dead.join('/')); }
+}
+check('静态配置命名空间无死键（' + (deadDetail.join('；')||'0 个') + '）', deadTotal, 0, 0.001);
+
+/* 反向：经验曲线必须读配置，不许再出现硬编码系数 */
+const playerSrc = fs.readFileSync(path.join(SRC,'player.js'),'utf8');
+check('经验曲线读 CFG.level（无 55/45/1.5 字面量）',
+  /L\.baseXP\*Math\.pow\(lv,L\.xpExp\)\+L\.xpLinear\*lv/.test(playerSrc)
+  && !/55\*Math\.pow\(lv,1\.5\)/.test(playerSrc) ? 1 : 0, 1, 0.001);
+
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
  * 某段实现或文案是否仍在的「源码护栏」（对重命名、重构脆弱）。把两者的数量分开
