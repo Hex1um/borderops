@@ -1,6 +1,6 @@
 {
   "name": "border-ops",
-  "version": "0.41.1",
+  "version": "0.41.2",
   "private": true,
   "description": "边境行动 · BORDER OPS — 拟真俯视角撤离射击，含合作联机房间",
   "main": "server.js",
@@ -11,7 +11,10 @@
     "lint": "eslint src/",
     "bench:fps": "node tools/fps_bench.cjs",
     "bump": "node tools/bump_version.cjs",
-    "test:e2e": "node tools/e2e.cjs"
+    "test:e2e": "node tools/e2e.cjs",
+    "review": "node tools/review_check.cjs",
+    "review:strict": "node tools/review_check.cjs --strict",
+    "review:log": "node tools/review_log.cjs"
   },
   "engines": {
     "node": ">=18"

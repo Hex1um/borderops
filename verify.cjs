@@ -4384,16 +4384,25 @@ const __fx = JSON.parse(G(`JSON.stringify((()=>{
   let mn=9, mx=-9;
   for(const x of plain.out){ if(x<mn)mn=x; if(x>mx)mx=x; }
   const spreadAll=+(mx-mn).toFixed(2);
+  /* v0.41.2：原来用「6 颗的 max-min 跨度 > 3 rad」判断均布 —— 这是抛硬币：
+     角度落在 ±π 接缝两侧时 atan2 会把实际很小的夹角算成大跨度，反向也会误判，
+     实测约 1/5 概率红。改成统计不变量：抽 40 轮（240 颗），8 个扇区必须全覆盖。
+     覆盖 8/8 在均匀分布下的漏判概率可忽略，且不依赖具体种子。 */
+  const oct=new Set();
+  for(let i=0;i<40;i++) for(const a of take(undefined).out){
+    oct.add(Math.floor(((a+Math.PI)/(2*Math.PI))*8)%8);
+  }
   const dir=take(0);
   const fk3={ shake:0 };
   Raid.shakeAdd.call(fk3, 999);
   const cap=fk3.shake;
   const R2={ shake:8, player:{x:0,y:0}, camera:{x:0,y:0}, spectate:false };
   Raid._updateCamera.call(R2, { view:{w:1000,h:700}, zoom:1, camera:{} }, 0.5);
-  return { n1:plain.n, spreadAll, back:dir.back, total:dir.n, cap, decayed:+R2.shake.toFixed(2) };
+  return { n1:plain.n, spreadAll, oct:oct.size, back:dir.back, total:dir.n, cap, decayed:+R2.shake.toFixed(2) };
 })())`));
-check('命中火花无方向时 360° 均布（'+__fx.n1+' 颗，跨度 '+__fx.spreadAll+' rad）',
-  (__fx.n1===6 && __fx.spreadAll>3)?1:0, 1, 0.001);
+check('命中火花每次 6 颗（实测 '+__fx.n1+' 颗）', __fx.n1===6?1:0, 1, 0.001);
+check('命中火花无方向时覆盖全 360°（240 颗覆盖 '+__fx.oct+'/8 扇区）',
+  __fx.oct===8?1:0, 1, 0.001);
 check('命中火花带方向时按反弹锥散开（'+__fx.back+'/'+__fx.total+' 颗朝来向反侧）',
   __fx.back>=5?1:0, 1, 0.001);
 check('震屏有上限（999 → '+__fx.cap+'px）', (__fx.cap>0 && __fx.cap<=10)?1:0, 1, 0.001);
@@ -4454,6 +4463,26 @@ const playerSrc = fs.readFileSync(path.join(SRC,'player.js'),'utf8');
 check('经验曲线读 CFG.level（无 55/45/1.5 字面量）',
   /L\.baseXP\*Math\.pow\(lv,L\.xpExp\)\+L\.xpLinear\*lv/.test(playerSrc)
   && !/55\*Math\.pow\(lv,1\.5\)/.test(playerSrc) ? 1 : 0, 1, 0.001);
+
+console.log('');
+console.log('=== 64. v0.41.2（VibeGame 剩余两条规则：重复定义 / HUD 相对定位）===');
+
+/* 起因：这两条原来被标成「只能人判」。其实都可以拆成「硬违规」与「待确认」两半：
+ *   规则 A：跨命名空间**同名同值** = 复制粘贴，应提成单一来源 → 可硬拦；
+ *           同名**异值** = 可能是不同概念（每个职业的 hp 本就不同）→ 只报告。
+ *   规则 B：HUD 选择器带定位属性时，必须锚定视口（right/bottom）或 env(safe-area)；
+ *           用 left/top 钉死像素在换屏尺寸时必漂 → 可硬拦。
+ * 判据复用 tools/review_check.cjs，避免两处逻辑各自漂移。 */
+const __rc = require('./tools/review_check.cjs');
+const __dup = __rc.scanDuplicateConstants();
+const __hud = __rc.scanHudPositioning();
+
+check('无跨命名空间同名同值定义（重复定义 ' + __dup.sameValue.length + ' 个）',
+  __dup.sameValue.length, 0, 0.001);
+check('HUD 定位全部锚定视口/安全区（钉死 ' + __hud.pinned.length + ' 个）',
+  __hud.pinned.length, 0, 0.001);
+check('HUD 锚定规则仍被识别（防止选择器改名导致检查空转）',
+  __hud.anchored >= 10 ? 1 : 0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
