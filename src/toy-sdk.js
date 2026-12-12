@@ -1,220 +1,329 @@
 /* =========================================================================
- * toy-sdk.js — B 站 Toy 宿主能力适配层（v0.37.0）
+ * toy-sdk.js — B 站 Toy 宿主能力适配层（v0.37.2）
  *
- * 背景：Toy 的 SDK 文档要登录才能看，但宿主注入的 `toy-host.js` 是公开的，
- * 里面能读出真实能力清单：
- *   bridge 方法：toy.setPlayerState / toy.getPlayerState / toy.onPlayerChange /
- *               toy.getUserProfile / toy.setContainerMode / toy.getContainerState …
- *   模块协议：  { kind:"storage",       op:"get"|"set" }   ← 个人云存储
- *               { kind:"sharedStorage", op:"get"|"set" }   ← 全站共用 KV
- *               { kind:"rank",          op:"submit"|"list"|"my" }
- *   预览页（/toy/preview/…）**只读**：storage/sharedStorage 只允许 get，
- *               rank 只允许 list/my —— 所以所有写操作都必须容忍被拒。
+ * 官方文档（2026-11-17 版，2026-12-03 抓取）核对后的真实接口：
+ *   toy.getUserProfile()               → { avatar, nickname, toyOpenId? }
+ *   toy.getCloudStorage(keys?)         → Record<string,string>   （需登录，不弹资料确认）
+ *   toy.setCloudStorage(items)         → Promise<void>           （key ≤128 / value ≤1024B / 单 Toy 128 key）
+ *   toy.submitScore({board,score})     → { score }               （board 1~5，不是 0~4！）
+ *   toy.getRankList({board,period,limit}) → RankItem[]
+ *   toy.getMyRank({board})             → { ranked, rank, score }
  *
- * 因此这里不硬编码某一个 API 形状，而是**按候选顺序探测**：
- *   ① 若宿主暴露 window.toy 且带 storage.set/get → 用高级 API
- *   ② 退到 window.toy.setPlayerState / getPlayerState（云存档本命）
- *   ③ 退到 window.toyHost / BiliJsBridge 的 {kind,op} 协议
- *   ④ 都没有 → 只用 localStorage（本地存档照常玩）
- * 任何一步抛错/超时都只是「降级」，绝不影响游戏本体。
+ * 重要：上一版是按宿主 toy-host.js 猜的 `toy.storage.*` / `toy.rank.*` 形状，
+ * 与官方 SDK 不一致；本版以官方文档为准，宿主桥仅作为老环境兜底。
+ *
+ * 三条硬约束：
+ *   ① getUserProfile 首次调用必须在用户手势里直接触发（不能先 await 别的请求）；
+ *      平台弹窗文案固定，Toy 不得自建昵称/头像/登录表单（平台规则明令禁止）。
+ *   ② 云存储不是内存：只在结算与页面隐藏时落盘；批量一次写入，不逐 key 循环；
+ *      命中 307044 要退避重试，绝不立即重试。
+ *   ③ 预览页只读：写操作一律降级为本地存档，且界面如实提示。
+ * 任何一步失败都只降级，绝不影响游戏本体。
  * ========================================================================= */
 const ToySdk = (function(){
   const T0 = (typeof performance!=="undefined" && performance.now) ? performance.now() : Date.now();
-  const META = (typeof window!=="undefined" && window.__TOY_META__) || null;
+  const W = (typeof window!=="undefined") ? window : {};
+  const META = W.__TOY_META__ || null;
   const toyId = (META && META.toy_id) || null;
   const inToy = !!toyId;
   const IS_PREVIEW = (typeof location!=="undefined" && /^\/toy\/preview(?:\/|$)/.test(location.pathname||""));
-  const SAVE_KEY = "borderops_stash";
+  const SDK_URL = "//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js";
+
+  /* 云存档分片：value 上限 1024 字节，留余量按 900 字节切；
+     key 上限 128 个，留余量最多 96 片（约 86KB 存档），超出只降级不截断数据。 */
+  const CHUNK_BYTES = 900;
+  const MAX_CHUNKS = 96;
+  const KEY_META = "bo2_meta";
+  const KEY_CHUNK = i => "bo2_c" + i;
 
   const state = {
     probed:false, write:false, read:false, surface:"none", lastErr:"",
-    cloudAt:0, cloudOk:0, cloudFail:0,
+    cloudAt:0, cloudOk:0, cloudFail:0, cloudBytes:0,
   };
 
   function timeout(p, ms){
     return new Promise((res, rej)=>{
       let done=false;
-      const t=setTimeout(()=>{ if(!done){ done=true; rej(new Error("timeout")); } }, ms||2500);
+      const t=setTimeout(()=>{ if(!done){ done=true; rej(new Error("timeout")); } }, ms||3000);
       Promise.resolve(p).then(v=>{ if(!done){ done=true; clearTimeout(t); res(v); } },
         e=>{ if(!done){ done=true; clearTimeout(t); rej(e); } });
     });
   }
 
-  /* 找出一个「能读」和「能写」的云存储通道 —— 只探一次，结果缓存 */
+  /* ------------------------- 官方 SDK 加载 -------------------------
+   * 本地/GitHub 环境不加载（inToy=false），避免外部请求污染页面；
+   * Toy 页面一进入就开始加载，等玩家点「登录」时早已就绪 —— 这是
+   * getUserProfile「必须在用户手势中同步调用」的前提。 */
+  let sdkReady = null;
+  function ensureSdk(){
+    if(sdkReady) return sdkReady;
+    if(!inToy || IS_PREVIEW){ sdkReady = Promise.resolve(false); return sdkReady; }
+    if(W.toy && typeof W.toy.getCloudStorage==="function"){
+      sdkReady = Promise.resolve(true); return sdkReady;
+    }
+    if(typeof document==="undefined" || !document.head){ sdkReady = Promise.resolve(false); return sdkReady; }
+    sdkReady = new Promise(res=>{
+      try{
+        const s=document.createElement("script");
+        s.src = SDK_URL + "?v=" + ((typeof CFG!=="undefined" && CFG.version) || "0");
+        s.async = true;
+        s.onload = ()=>res(!!(W.toy && typeof W.toy.getCloudStorage==="function"));
+        s.onerror = ()=>res(false);
+        document.head.appendChild(s);
+      }catch(e){ res(false); }
+    });
+    return sdkReady;
+  }
+  ensureSdk();
+
   function probe(){
     if(state.probed) return state;
     state.probed = true;
     if(!inToy){ state.surface="none"; return state; }
-    const W = (typeof window!=="undefined") ? window : {};
-    if(W.toy && W.toy.storage && typeof W.toy.storage.get==="function"){
-      state.surface="toy.storage"; state.read=true;
-      state.write = !IS_PREVIEW && typeof W.toy.storage.set==="function";
+    if(W.toy && typeof W.toy.getCloudStorage==="function"){
+      state.surface="toy.sdk"; state.read=true; state.write=!IS_PREVIEW;
       return state;
     }
-    if(W.toy && typeof W.toy.getPlayerState==="function"){
-      state.surface="toy.playerState"; state.read=true;
-      state.write = !IS_PREVIEW && typeof W.toy.setPlayerState==="function";
-      return state;
-    }
+    /* 老宿主桥兜底：只读登记，写能力不可验证时按只读处理（宁可少写，不可误报成功） */
     if(W.toyHost || W.BiliJsBridge){
       state.surface = W.toyHost ? "toyHost" : "BiliJsBridge";
-      state.read = true; state.write = !IS_PREVIEW;
+      state.read = true; state.write = false;
       return state;
     }
-    state.surface="none";
+    state.surface="SDK 加载中/不可用";
     return state;
   }
 
-  /* 统一调用：把 (type, name, payload) 映射到上面几种形状 */
-  async function call(type, name, payload){
-    probe();
-    const W = (typeof window!=="undefined") ? window : {};
-    const args = Object.assign({ key:name }, payload||{});
-    // ① 高级 API：window.toy[type][name](key, value)
-    if(W.toy && W.toy[type] && typeof W.toy[type][name]==="function"){
-      const r = await timeout(W.toy[type][name](name, args.value), 2500);
-      return { ok:true, data:r };
-    }
-    // ② 云存档本命：getPlayerState / setPlayerState
-    if(type==="storage" && name==="get" && typeof W.toy.getPlayerState==="function")
-      return { ok:true, data: await timeout(W.toy.getPlayerState(), 2500) };
-    if(type==="storage" && name==="set" && typeof W.toy.setPlayerState==="function")
-      return { ok:true, data: await timeout(W.toy.setPlayerState({ key:name, value:args.value }), 4000) };
-    // ③ 宿主桥：{kind, op, …}
+  /* 老宿主桥：只给 room 用；官方 SDK 没有共享存档的 storageId，无法迁移 */
+  async function legacyCall(type, name, payload){
     const host = W.toyHost || (W.BiliJsBridge && (W.BiliJsBridge.call || W.BiliJsBridge.invoke));
     const fn = (typeof host==="function") ? host : (host && host.call);
-    if(typeof fn==="function"){
-      const r = await timeout(fn.call(W.toyHost||W.BiliJsBridge,
-        Object.assign({ kind:type, op:name }, args)), 4000);
-      return { ok:true, data:r };
+    if(typeof fn!=="function") throw new Error("no host bridge");
+    const args = Object.assign({ key:name }, payload||{});
+    return await timeout(fn.call(W.toyHost||W.BiliJsBridge,
+      Object.assign({ kind:type, op:name }, args)), 4000);
+  }
+
+  const isRateLimit = e => !!(e && e.type==="http_error" && e.code===307044);
+  function errText(e){
+    if(!e) return "";
+    if(isRateLimit(e)) return "请求过于频繁（307044），已稍后重试";
+    return String(e.type||"") + " " + String(e.message||e).replace(/^\[ToySDK\]\s*/, "");
+  }
+
+  function byteLen(s){
+    if(typeof TextEncoder!=="undefined") return new TextEncoder().encode(s).length;
+    return unescape(encodeURIComponent(s)).length;
+  }
+
+  /* 按 UTF-8 字节分片，绝不切开一个字符 */
+  function chunkify(json){
+    const out=[]; let cur="", n=0;
+    for(const ch of json){
+      const b=byteLen(ch);
+      if(n+b>CHUNK_BYTES && cur){ out.push(cur); cur=""; n=0; }
+      cur+=ch; n+=b;
     }
-    throw new Error("no cloud api");
+    if(cur) out.push(cur);
+    return out;
   }
 
   /* ------------------------------ 云存档 ------------------------------ */
-  let pending=null, timer=0;
-  function debounceSave(json){
-    if(!inToy) return;
+  let pendingJson=null, timer=0, retry=0;
+  function save(json){
+    if(!inToy) return false;
+    pendingJson = json;
     clearTimeout(timer);
-    timer = setTimeout(()=>flush(json), 2200);
+    /* v0.37.2：旧版 save() 先 debounce 再立即 flush —— 每次结算写两遍，
+       白烧一倍额度。现在只排队一次，页面隐藏时再补一次兜底。 */
+    timer = setTimeout(()=>{ timer=0; flush(pendingJson); }, 1800);
+    return true;
   }
+
   async function flush(json){
-    pending = json;
+    const data = (json===undefined || json===null) ? pendingJson : json;
+    if(typeof data!=="string" || !data) return false;
     probe();
-    if(!state.read || !state.write) return false;
+    if(!state.write || !(W.toy && typeof W.toy.setCloudStorage==="function")) return false;
     try{
-      await call("storage","set",{ value:json });
-      pending=null; state.cloudAt=Date.now(); state.cloudOk++;
+      const parts = chunkify(data);
+      if(parts.length>MAX_CHUNKS) throw new Error("存档超过 "+MAX_CHUNKS+" 片，未写入云端（本地存档不受影响）");
+      const items = {};
+      for(let i=0;i<parts.length;i++) items[KEY_CHUNK(i)] = parts[i];
+      items[KEY_META] = JSON.stringify({ v:2, n:parts.length, len:byteLen(data), ts:Date.now() });
+      /* 一次批量写入：不逐 key 循环（官方最佳实践） */
+      await timeout(W.toy.setCloudStorage(items), 5000);
+      if(pendingJson===data) pendingJson=null;
+      retry=0; state.cloudAt=Date.now(); state.cloudOk++; state.cloudBytes=byteLen(data);
       return true;
     }catch(e){
-      state.cloudFail++; state.lastErr=String(e && e.message || e);
+      state.cloudFail++; state.lastErr=errText(e);
+      if(isRateLimit(e) && retry<2){
+        const wait=800*Math.pow(2,retry++);
+        setTimeout(()=>flush(data), wait);
+      }
       return false;
     }
   }
+
   async function loadCloud(){
     probe();
-    if(!state.read) return null;
+    if(!state.read || !(W.toy && typeof W.toy.getCloudStorage==="function")) return null;
     try{
-      const r = await call("storage","get");
-      const raw = (r && r.data && (r.data.value || r.data.data || r.data)) || null;
-      return (typeof raw==="string") ? raw : (raw ? JSON.stringify(raw) : null);
-    }catch(e){
-      state.lastErr=String(e && e.message || e); return null;
-    }
+      /* 一次读全部：单 Toy 最多 128 key，比先读 meta 再读分片少一次请求 */
+      const all = await timeout(W.toy.getCloudStorage(), 5000);
+      if(!all || typeof all!=="object") return null;
+      if(typeof all[KEY_META]!=="string"){
+        /* 兼容上一版若真的写过单 key 的历史存档 */
+        return typeof all.borderops_stash==="string" ? all.borderops_stash : null;
+      }
+      const meta=JSON.parse(all[KEY_META]);
+      if(!meta || !Number.isInteger(meta.n) || meta.n<1 || meta.n>MAX_CHUNKS) return null;
+      const parts=[];
+      for(let i=0;i<meta.n;i++){
+        const p=all[KEY_CHUNK(i)];
+        if(typeof p!=="string") return null;
+        parts.push(p);
+      }
+      const json=parts.join("");
+      if(meta.len && byteLen(json)!==meta.len) return null;   // 半截存档宁可不采纳
+      return json;
+    }catch(e){ state.lastErr=errText(e); return null; }
   }
 
+  /* 页面隐藏/关闭时补写一次：不保证送达，所以结算时那次才是主力 */
+  if(typeof document!=="undefined" && document.addEventListener && inToy){
+    document.addEventListener("visibilitychange", ()=>{
+      if(document.visibilityState==="hidden" && pendingJson) flush(pendingJson);
+    });
+    W.addEventListener && W.addEventListener("pagehide", ()=>{ if(pendingJson) flush(pendingJson); });
+  }
+
+  /* ------------------------------ B站账号 ------------------------------
+   * Toy 默认就是 B站账号登录，**不做自建登录表单**（平台规则禁止第三方登录）。
+   * 这里只做「资料授权 + 展示」：昵称/头像全部来自平台返回值，不落 localStorage，
+   * toyOpenId 仅在内存中使用，不写埋点、不入存档。 */
+  const account = {
+    profile:null,
+    status:"idle",          // idle | ok | guest | denied | unsupported | error
+    error:"",
+    available(){ return !!(inToy && W.toy && typeof W.toy.getUserProfile==="function"); },
+    async ready(){ return await ensureSdk(); },
+    /* ⚠️ 必须由用户点击直接调用：函数体内先同步发起 getUserProfile，不 await 任何东西 */
+    login(){
+      if(!this.available()){ this.status="unsupported"; this.error="当前环境不支持 B站资料授权"; return Promise.resolve(this.snapshot()); }
+      let p;
+      try{ p = W.toy.getUserProfile(); }
+      catch(e){ this.status="error"; this.error=errText(e); return Promise.resolve(this.snapshot()); }
+      return timeout(p, 5000).then(profile=>{
+        if(!profile || !profile.nickname){ this.status="error"; this.error="平台未返回昵称"; return this.snapshot(); }
+        this.profile={ nickname:String(profile.nickname).slice(0,32), avatar:String(profile.avatar||"") };
+        if(profile.toyOpenId) this.profile.toyOpenId=String(profile.toyOpenId);
+        this.status="ok"; this.error="";
+        return this.snapshot();
+      }).catch(e=>{
+        const t=(e && e.type)||"";
+        this.status = t==="not_logged_in" ? "guest"
+                    : t==="user_denied" ? "denied"
+                    : t==="unsupported" || IS_PREVIEW ? "unsupported" : "error";
+        this.error = this.status==="guest" ? "请先在 B站 App 内登录"
+                   : this.status==="denied" ? "你拒绝了资料授权，游戏仍可正常游玩"
+                   : errText(e);
+        return this.snapshot();
+      });
+    },
+    logout(){ this.profile=null; this.status="idle"; this.error=""; return this.snapshot(); },  // 仅清界面，不撤销平台授权
+    snapshot(){ return { status:this.status, error:this.error,
+      nickname:this.profile&&this.profile.nickname||"", avatar:this.profile&&this.profile.avatar||"" }; },
+  };
+
   /* --------------------- 云房间（仅登记与大厅，不做实时同步） ---------------------
-   * 为什么不做实时同步：Toy 云 KV 对单个 Toy 限流约 50 QPS，且是所有玩家共用的。
-   * 4 人 × 15Hz 快照 + 事件回执 = 60+ QPS，必然被限流；所以云 KV 只用来
-   * 「登记房间存在 / 广播开始信号 / 显示在线人数」，真正的逐帧状态仍走 P2P。
-   * 一件做不到的事就明说，比做个半残的同步器好。 */
+   * 官方共享存档需要创作中心生成的 storageId，本项目没有；继续走老宿主桥，
+   * 不可用时静默关闭大厅登记。逐帧状态仍走 P2P，不占云 KV 额度。 */
   const room = {
-    available(){ probe(); return !!(inToy && state.read && state.write); },
+    available(){ probe(); return !!(inToy && state.read && (W.toyHost || W.BiliJsBridge)); },
     key(code){ return "room_" + String(code||"").toUpperCase().slice(0,4); },
     async put(code, obj){
       if(!this.available()) return false;
       try{
-        await call("sharedStorage","set",{ key:this.key(code), value:JSON.stringify(Object.assign({},obj,{t:Date.now()})) });
+        await legacyCall("sharedStorage","set",{ key:this.key(code), value:JSON.stringify(Object.assign({},obj,{t:Date.now()})) });
         return true;
-      }catch(e){ state.lastErr=String(e && e.message || e); return false; }
+      }catch(e){ state.lastErr=errText(e); return false; }
     },
     async get(code){
       if(!this.available()) return null;
       try{
-        const r=await call("sharedStorage","get",{ key:this.key(code) });
+        const r=await legacyCall("sharedStorage","get",{ key:this.key(code) });
         const raw=(r && r.data && (r.data.value || r.data.data || r.data)) || null;
         return raw ? (typeof raw==="string" ? JSON.parse(raw) : raw) : null;
-      }catch(e){ state.lastErr=String(e && e.message || e); return null; }
+      }catch(e){ state.lastErr=errText(e); return null; }
     },
   };
 
   /* ------------------------------ 排行榜 ------------------------------
-   * 从公开的 toy-host.js 读到：{kind:"rank", op:"submit"|"list"|"my"}，
-   * 且**预览页只允许 list / my**（submit 会被平台拒绝）。
-   * FAQ 里的三条硬约束，这里直接内建：
-   *   · 单个 Toy 共 5 个榜位 → 本项目只用 0=卢布、1=GP 币，留 3 个备用；
-   *   · 有最大数值限制且跨平台按 Float32 适配 → 上报前 clamp 到 2^24-1（16,777,215），
-   *     这是 Float32 能精确表示整数的上限，超过就可能被截断成错的值；
-   *   · 接口约 50 QPS → 上报去抖 1.2s，列表 8s 内复用缓存。 */
+   * 官方 board 固定 1~5（上一版用 0/1 是错的，真机上会直接 invalid_param）。
+   * 本项目：1=仓库卢布、2=GP 币，留 3~5 备用。
+   * 分数是**绝对值**，服务端只保留历史最高；提交一次即可，失败静默。 */
   const RANK_MAX = 16777215;
   const rank = {
-    RUB:0, GP:1,          // 榜位编号（0 起）
+    RUB:1, GP:2,
     _cache:new Map(),
-    available(){ probe(); return !!(inToy && state.read); },
-    canSubmit(){ return this.available() && state.write && !IS_PREVIEW; },
+    available(){ return !!inToy && (!!(W.toy && typeof W.toy.getRankList==="function") || !!this._bridge()); },
+    canSubmit(){ return this.available() && !IS_PREVIEW &&
+      (!!(W.toy && typeof W.toy.submitScore==="function") || !!this._bridge()); },
+    _bridge(){ const h=W.toyHost || (W.BiliJsBridge && (W.BiliJsBridge.call || W.BiliJsBridge.invoke));
+      const fn=(typeof h==="function")?h:(h&&h.call); return typeof fn==="function" ? h : null; },
     clamp(v){
       const n=Math.floor(Number(v)||0);
       return Math.max(0, Math.min(RANK_MAX, isFinite(n)?n:0));
     },
+    _req(op, payload){
+      const board=payload.board;
+      if(op==="submit") return { board:board, score:this.clamp(payload.score) };
+      if(op==="list") return { board:board, period:"all", limit:payload.limit||20 };
+      return { board:board };
+    },
     async _call(op, payload){
-      probe();
-      const W=(typeof window!=="undefined")?window:{};
-      const body=Object.assign({ board:payload.board, score:payload.score, limit:payload.limit,
-                                 offset:payload.offset, value:payload.score }, payload);
-      // ① 高级 API：window.toy.rank.submit / list / my
-      if(W.toy && W.toy.rank && typeof W.toy.rank[op]==="function")
-        return await timeout(W.toy.rank[op](body), 4000);
-      // ② 宿主桥：{kind:"rank", op}
-      const host=W.toyHost || (W.BiliJsBridge && (W.BiliJsBridge.call || W.BiliJsBridge.invoke));
-      const fn=(typeof host==="function")?host:(host && host.call);
-      if(typeof fn==="function")
-        return await timeout(fn.call(W.toyHost||W.BiliJsBridge, Object.assign({kind:"rank", op:op}, body)), 5000);
+      const req=this._req(op,payload);
+      const name={ submit:"submitScore", list:"getRankList", my:"getMyRank" }[op];
+      if(W.toy && typeof W.toy[name]==="function") return await timeout(W.toy[name](req), 5000);
+      const host=this._bridge();
+      if(host){
+        const fn=(typeof host==="function")?host:(host&&host.call);
+        return await timeout(fn.call(host, Object.assign({kind:"rank", op:op}, req)), 5000);
+      }
       throw new Error("no rank api");
     },
     async submit(board, score){
       if(!this.canSubmit()) return false;
-      try{
-        await this._call("submit", { board:board, score:this.clamp(score) });
-        this._cache.delete(board);
-        return true;
-      }catch(e){ state.lastErr=String(e && e.message || e); return false; }
+      try{ await this._call("submit",{board:board,score:score}); this._cache.delete(board); return true; }
+      catch(e){ state.lastErr=errText(e); return false; }
     },
     async list(board, limit){
       if(!this.available()) return null;
       const key="l"+board;
       const hit=this._cache.get(key);
-      const now=Date.now();
-      if(hit && now-hit.t<8000) return hit.v;
+      if(hit && Date.now()-hit.t<8000) return hit.v;     // 缓存 8s，避免打爆共享额度
       try{
-        const r=await this._call("list", { board:board, limit:limit||20, offset:0 });
+        const r=await this._call("list",{board:board,limit:limit||20});
         const v=normalizeRanks(r);
-        this._cache.set(key, { t:now, v:v });
+        this._cache.set(key,{t:Date.now(),v:v});
         return v;
-      }catch(e){ state.lastErr=String(e && e.message || e); return null; }
+      }catch(e){ state.lastErr=errText(e); return null; }
     },
     async my(board){
       if(!this.available()) return null;
       try{
-        const r=await this._call("my", { board:board });
+        const r=await this._call("my",{board:board});
+        if(r && r.ranked===false) return null;
+        if(r && r.rank!==undefined) return { rank:Number(r.rank)||0, name:"我", value:Number(r.score)||0, self:true };
         const v=normalizeRanks(r);
         return (v && v.length) ? v[0] : null;
-      }catch(e){ state.lastErr=String(e && e.message || e); return null; }
+      }catch(e){ state.lastErr=errText(e); return null; }
     },
   };
 
-  /* 把平台返回的任意形状归一成 [{rank,name,value,self}]。
-     不同版本返回 data/list/items/list 都可能，字段名也不统一 —— 与其猜，
-     不如把「可能是排行榜的数组」找出来再统一映射；找不到就返回 null。 */
+  /* 官方 getRankList 直接返回数组；老桥可能包一层 data/list/items */
   function normalizeRanks(raw){
     if(!raw) return null;
     let arr=null;
@@ -225,35 +334,32 @@ const ToySdk = (function(){
         return;
       }
       if(typeof o!=="object") return;
-      for(const k of ["data","list","items","ranks","result"]){
-        if(o[k]!==undefined) dig(o[k], depth+1);
-        if(arr) return;
-      }
+      for(const k of ["data","list","items","ranks","result"]){ dig(o[k], depth+1); if(arr) return; }
     };
-    dig(raw, 0);
+    dig(raw,0);
     if(!arr) return null;
     return arr.map((x,i)=>({
-      rank: Number(x.rank || x.rank_no || x.position || (i+1)),
-      name: String(x.nickname || x.name || x.uname || x.nick || ("玩家 "+(i+1))).slice(0, 24),
-      value: Number(x.score !== undefined ? x.score : x.value) || 0,
-      self: !!(x.is_self || x.self || x.isSelf),
+      rank:Number(x.rank||(i+1)),
+      name:String(x.nickname||x.name||x.uname||("玩家 "+(i+1))).slice(0,24),
+      value:Number(x.score!==undefined?x.score:x.value)||0,
+      self:!!(x.is_self||x.self||x.isSelf),
     }));
   }
 
   return {
-    toyId, inToy, isPreview: IS_PREVIEW,
-    probe, rank, RANK_MAX,
-    status(){ probe(); return Object.assign({}, state, { toyId, inToy, isPreview:IS_PREVIEW }); },
-    save(json){ debounceSave(json); return flush(json); },
-    flush, loadCloud,
+    toyId, inToy, isPreview:IS_PREVIEW, SDK_URL,
+    probe, rank, RANK_MAX, account,
+    status(){ probe(); return Object.assign({}, state,
+      { toyId, inToy, isPreview:IS_PREVIEW, account:account.status }); },
+    save, flush, loadCloud, ensureSdk,
     room,
-    /* 给控制台/UI 用的一句话诊断 */
     describe(){
       const s=this.status();
       if(!s.inToy) return "本地存档（不在 B 站 Toy 环境）";
-      if(s.surface==="none") return "本地存档（宿主未暴露云 API）";
       if(s.isPreview) return "本地存档（预览页只读，云写入被平台禁用）";
-      return "云存档 + 本地缓存（" + s.surface + "）";
+      if(s.surface==="SDK 加载中/不可用") return "本地存档（官方 SDK 尚未就绪）";
+      const who = account.status==="ok" ? (" · "+account.profile.nickname) : "";
+      return "云存档 + 本地缓存（" + s.surface + (s.write?"":" · 只读") + who + "）";
     },
   };
 })();

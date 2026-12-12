@@ -1,9 +1,10 @@
 /* =========================================================================
- * toy-rank.js — B 站 Toy 排行榜（v0.37.1）
+ * toy-rank.js — B 站 Toy 排行榜（v0.37.2）
  *
- * 两个榜（平台给单个 Toy 5 个榜位，先用 0 和 1）：
- *   · 0 = 仓库卢布（RaidStash.creds）
- *   · 1 = GP 币（RaidStash.tokens）
+ * 两个榜（官方文档：平台给单个 Toy 5 个榜位，编号 **1~5**）：
+ *   · 1 = 仓库卢布（RaidStash.creds）
+ *   · 2 = GP 币（RaidStash.tokens）
+ * 上一版用 0/1 是真机 invalid_param，本版已按官方 SDK 校准。
  *
  * 设计约束来自官方 FAQ：
  *   · 排行榜有最大数值、跨平台按 Float32 适配 → 上报前 clamp 到 2^24-1（见 ToySdk.rank.clamp）；
@@ -16,11 +17,11 @@
  * ========================================================================= */
 const ToyRank = {
   BOARDS: [
-    { id: 0, name: "仓库卢布", color: "#ffd23f", unit: "₽" },
-    { id: 1, name: "GP 币",    color: "#8fd0ff", unit: "◈" },
+    { id: 1, name: "仓库卢布", color: "#ffd23f", unit: "₽" },
+    { id: 2, name: "GP 币",    color: "#8fd0ff", unit: "◈" },
   ],
   _panel: null,
-  _board: 0,
+  _board: 1,
   _busy: false,
 
   available(){
@@ -44,8 +45,8 @@ const ToyRank = {
     if(!ToySdk.rank.canSubmit()) return false;
     const v=this.values();
     try{
-      ToySdk.rank.submit(0, v.rub);
-      ToySdk.rank.submit(1, v.gp);
+      ToySdk.rank.submit(1, v.rub);
+      ToySdk.rank.submit(2, v.gp);
     }catch(e){ return false; }
     return true;
   },
@@ -69,7 +70,7 @@ const ToyRank = {
       this._toast("排行榜仅在 B 站 App 内可用");
       return;
     }
-    this._board = (board===1)?1:0;
+    this._board = (board===2)?2:1;
     if(!this._panel) this._build();
     this._panel.style.display="flex";
     this._render();
@@ -155,7 +156,7 @@ const ToyRank = {
         }).join("");
       }
       const mine=this.values();
-      const localVal=(board.id===0?mine.rub:mine.gp);
+      const localVal=(board.id===1?mine.rub:mine.gp);
       return ToySdk.rank.my(board.id).then(my=>{
         foot.innerHTML='<span>我的仓库：<b style="color:'+board.color+'">'+board.unit+' '+this.fmt(localVal)+'</b></span>'+
           (my ? '<span>榜上第 <b style="color:#e9f1f8">'+my.rank+'</b> 名</span>' : '<span>还没上榜</span>')+

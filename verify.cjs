@@ -3846,13 +3846,13 @@ const __rk = JSON.parse(G(`JSON.stringify((()=>{
   ToySdk.rank.available=keep.avail;
   return out;
 })())`));
-check('榜位 0=仓库卢布 / 1=GP 币', (__rk.rub===0 && __rk.gp===1)?1:0, 1, 0.001);
+check('官方榜位 1=仓库卢布 / 2=GP 币（平台编号 1~5）', (__rk.rub===1 && __rk.gp===2)?1:0, 1, 0.001);
 check('数值 clamp 到 Float32 安全整数上限 2^24-1',
   (__rk.max===16777215 && __rk.c1===16777215 && __rk.c2===0 && __rk.c3===1234)?1:0, 1, 0.001);
 
 /* ② 预览页只读：canSubmit 必须把 IS_PREVIEW 挡掉 */
-check('预览页禁止上报（canSubmit 依赖 IS_PREVIEW）',
-  /canSubmit\(\)\{[^}]*state\.write[^}]*!IS_PREVIEW/.test(__sdk)?1:0, 1, 0.001);
+check('预览页禁止上报（canSubmit 挡掉 IS_PREVIEW）',
+  /canSubmit\(\)\{[^}]*!IS_PREVIEW/.test(__sdk)?1:0, 1, 0.001);
 
 /* ③ 只在撤离成功处上报，且失败静默 */
 check('撤离成功才上报（_succeed 内调用 ToyRank.submit）',
@@ -3882,6 +3882,47 @@ check('昵称做 HTML 转义后再插入',
 /* ⑦ 列表有缓存，避免打爆平台 50 QPS */
 check('榜单列表 8s 内走缓存',
   /8000/.test(__sdk) && /_cache/.test(__sdk)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 56. v0.37.2（B站账号授权 + 官方云存档）===');
+
+/* 起因：上一版按 toy-host.js 猜 API，写成 toy.storage.* / toy.rank.*；
+   官方文档（2026-11-17）真实接口是 getCloudStorage / setCloudStorage /
+   getUserProfile / submitScore(1~5)。本组把「按官方接口接线」钉成护栏。 */
+const __sdk37  = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
+const __acct37 = fs.readFileSync(path.join(SRC,'toy-account.js'),'utf8');
+const __html37 = fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+
+check('云存档走官方 get/setCloudStorage',
+  (/getCloudStorage/.test(__sdk37) && /setCloudStorage/.test(__sdk37))?1:0, 1, 0.001);
+check('不再调用猜测的 toy.storage / toy.rank 形状',
+  (!/W\.toy\.storage/.test(__sdk37) && !/W\.toy\.rank\[/.test(__sdk37))?1:0, 1, 0.001);
+check('直连官方 SDK 地址（仅 Toy 环境动态加载）',
+  /s1\.hdslb\.com\/bfs\/seed\/toy\/app\/sdk\/toy-sdk\.js/.test(__sdk37)?1:0, 1, 0.001);
+
+const __chunk = Number((__sdk37.match(/const CHUNK_BYTES = (\d+)/)||[])[1]);
+const __max   = Number((__sdk37.match(/const MAX_CHUNKS = (\d+)/)||[])[1]);
+check('分片遵守 1024B/value 与 128 key 上限（' + __chunk + 'B × ' + __max + '片）',
+  (__chunk>0 && __chunk<=1024 && __max>0 && __max+1<128)?1:0, 1, 0.001);
+check('一次批量写入，不逐 key 循环请求',
+  /setCloudStorage\(items\)/.test(__sdk37)?1:0, 1, 0.001);
+check('命中 307044 退避重试（不立即重试）',
+  (/isRateLimit/.test(__sdk37) && /Math\.pow\(2,retry\+\+\)/.test(__sdk37))?1:0, 1, 0.001);
+check('云存档失败只降级、不影响游戏',
+  (/state\.cloudFail\+\+/.test(__sdk37) && /return false;/.test(__sdk37))?1:0, 1, 0.001);
+
+check('登录由用户点击直接调用（调用前无 await）',
+  (/const p=ToySdk\.account\.login\(\);/.test(__acct37) &&
+   /login\(\)\{[\s\S]{0,260}W\.toy\.getUserProfile\(\)/.test(__sdk37))?1:0, 1, 0.001);
+check('不自建昵称/头像输入框（平台明令禁止）',
+  !/<(input|textarea)/i.test(__acct37)?1:0, 1, 0.001);
+/* 注释里解释「不写 localStorage / 不收集 UID」本身包含这些词，先剥注释再查代码 */
+const __acctCode = __acct37.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/gm,'');
+check('账号数据不写 localStorage、不收集 UID',
+  (!/localStorage/.test(__acctCode) && !/\buid\s*[:=]/i.test(__acctCode) && !/\.uid\b/i.test(__acctCode))?1:0, 1, 0.001);
+check('账号入口只装到 Toy 页面（本地/GitHub 静默）',
+  /if\(!this\.available\(\) \|\| document\.getElementById\("toy-account-btn"\)\) return/.test(__acct37)?1:0, 1, 0.001);
+check('账号脚本已引入页面', /src\/toy-account\.js\?v=/.test(__html37)?1:0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
