@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.37.3 — 2026-12-12
+
+**修复 v0.37.2 的入口不可见：游戏 iframe 没有 `__TOY_META__`，导致账号/云存档按钮和官方 SDK 都没启动。**
+
+- 官方 SDK 自己在 iframe 里靠父窗口 postMessage 握手拿 toyId；我们此前只认外层详情页注入的
+  `__TOY_META__`，于是 iframe 里 `inToy=false` → 不注入 SDK → `window.toy` 不存在 → 按钮不出现。
+- 现在环境判定加路径兜底：`/toy/<slug>/` + `bilibili.com`/`bilibilitoy.com` 域名即视为 Toy 游戏页；
+  并在 **SDK 就绪后再挂一次按钮**、**重跑能力探测**（否则 probe 缓存了加载前的"不可用"，云存档永远只读）。
+- 因而不只在 B站 App，电脑网页打开 Toy 也会看到右上角两个按钮；数据类接口在 App/Web 行为一致。
+
+护栏新增 2 条（路径兜底、SDK 就绪后挂按钮），`verify` **1216 passed / 0 failed**。
+
+
 ## v0.37.2 — 2026-12-12
 
 **按官方文档给 Toy 版接入 B站账号资料授权与真正的云存档；顺带修正上一版排行榜的榜位错误。**

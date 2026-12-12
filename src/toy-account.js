@@ -188,4 +188,7 @@ if(typeof window!=="undefined" && window.addEventListener){
   const boot=()=>{ try{ ToyAccount.installButton(); }catch(e){ /* 静默降级 */ } };
   if(document.readyState==="loading") window.addEventListener("DOMContentLoaded", ()=>{ boot(); setTimeout(boot,3000); });
   else { boot(); setTimeout(boot,3000); }
+  /* v0.37.3：官方 SDK 是动态注入的，加载完成前能力探测必然为空。
+     SDK 就绪后再挂一次按钮，避免"页面开着却没有入口"。 */
+  if(typeof ToySdk!=="undefined" && ToySdk.ensureSdk) ToySdk.ensureSdk().then(boot);
 }

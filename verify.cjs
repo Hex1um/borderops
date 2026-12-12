@@ -3924,6 +3924,16 @@ check('账号入口只装到 Toy 页面（本地/GitHub 静默）',
   /if\(!this\.available\(\) \|\| document\.getElementById\("toy-account-btn"\)\) return/.test(__acct37)?1:0, 1, 0.001);
 check('账号脚本已引入页面', /src\/toy-account\.js\?v=/.test(__html37)?1:0, 1, 0.001);
 
+check('SDK 就绪后重跑能力探测（否则云存档永远只读）',
+  /state\.probed=false; probe\(\)/.test(__sdk37)?1:0, 1, 0.001);
+/* v0.37.3：游戏 iframe 没有 __TOY_META__，只认它会导致按钮和 SDK 都不启动 */
+check('Toy 环境判定带路径兜底（游戏 iframe 无 __TOY_META__）',
+  (/TOY_PATH/.test(__sdk37) && /HOST_IS_TOY/.test(__sdk37) &&
+   /toyId = \(META/.test(__sdk37))?1:0, 1, 0.001);
+check('官方 SDK 就绪后再挂按钮（避免入口消失）',
+  (/ensureSdk\(\)\.then\(boot\)/.test(__acct37) &&
+   /ensureSdk\(\)\.then\(boot\)/.test(fs.readFileSync(path.join(SRC,'toy-rank.js'),'utf8')))?1:0, 1, 0.001);
+
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
  * 某段实现或文案是否仍在的「源码护栏」（对重命名、重构脆弱）。把两者的数量分开

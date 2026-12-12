@@ -24,7 +24,17 @@ const ToySdk = (function(){
   const T0 = (typeof performance!=="undefined" && performance.now) ? performance.now() : Date.now();
   const W = (typeof window!=="undefined") ? window : {};
   const META = W.__TOY_META__ || null;
-  const toyId = (META && META.toy_id) || null;
+  /* v0.37.3：__TOY_META__ 只由外层详情页注入，**游戏 iframe 里没有**。
+     官方 SDK 自己靠父窗口 postMessage 握手拿 toyId；我们不能再只认 META，
+     否则 iframe 里 inToy=false → 不注入 SDK → window.toy 永远不存在 → 按钮不出现。
+     路径判定：/toy/<slug>/ 且域名是 bilibili.com / bilibilitoy.com 即为 Toy 游戏页。 */
+  const PATH = (typeof location!=="undefined" && location.pathname) || "";
+  const TOY_PATH = /^\/toy\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(PATH);
+  const HOST_IS_TOY = (typeof location!=="undefined") &&
+    /(^|\.)bilibilitoy\.com$/.test(location.hostname||"") ||
+    (typeof location!=="undefined" && /(^|\.)bilibili\.com$/.test(location.hostname||""));
+  const toyId = (META && META.toy_id) || (W.toy && "toy") ||
+                (HOST_IS_TOY && TOY_PATH && TOY_PATH[1]) || null;
   const inToy = !!toyId;
   const IS_PREVIEW = (typeof location!=="undefined" && /^\/toy\/preview(?:\/|$)/.test(location.pathname||""));
   const SDK_URL = "//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js";
@@ -67,7 +77,14 @@ const ToySdk = (function(){
         const s=document.createElement("script");
         s.src = SDK_URL + "?v=" + ((typeof CFG!=="undefined" && CFG.version) || "0");
         s.async = true;
-        s.onload = ()=>res(!!(W.toy && typeof W.toy.getCloudStorage==="function"));
+        s.onload = ()=>{
+          const ok = !!(W.toy && typeof W.toy.getCloudStorage==="function");
+          /* v0.37.3：probe() 只在首次调用时缓存。页面刚加载时官方 SDK 还没到，
+             若那时探测过一次就会永远记成「SDK 加载中/不可用」，云存档即使
+             后来就绪也不会写。SDK 到货后必须让探测重跑一次。 */
+          if(ok){ state.probed=false; probe(); }
+          res(ok);
+        };
         s.onerror = ()=>res(false);
         document.head.appendChild(s);
       }catch(e){ res(false); }

@@ -197,4 +197,6 @@ if(typeof window!=="undefined" && window.addEventListener){
   const boot=()=>{ try{ ToyRank.installButton(); }catch(e){ /* 静默 */ } };
   if(document.readyState==="loading") window.addEventListener("DOMContentLoaded", ()=>{ boot(); setTimeout(boot,3000); });
   else { boot(); setTimeout(boot,3000); }
+  /* v0.37.3：官方 SDK 动态注入，就绪后再挂一次 */
+  if(typeof ToySdk!=="undefined" && ToySdk.ensureSdk) ToySdk.ensureSdk().then(boot);
 }
