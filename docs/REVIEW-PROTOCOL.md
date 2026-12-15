@@ -134,3 +134,34 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 - 顺带记录一个**真实缺陷**：远端 v0.41.0 的「命中火花 360° 均布」断言用 6 个随机角判 `max-min > 3`，
   角度落在 ±π 接缝两侧时会误判，实测约 1/5 概率红。已改为「抽 240 颗覆盖 8 个扇区」，
   连跑 3 次稳定通过。**这类抖动会让人开始不信门禁，比断言少写一条更糟。**
+
+### v0.42.0 — 2026-12-15　排查门禁盲区 + 角色/枪械/地图美术升级 + Boss 掉枪下调
+
+#### # Static（静态）
+- 检查面：
+  - 门禁基线：`check_version` / `verify` / `eslint` / `review:strict` / e2e；
+  - 渲染链路：`RenderRaid.unit` / `handWeapon` / `scene()` 与 `viewmode` / `fpview`；
+  - 掉落链路：`_dropFromBot`、`raidBountyLoot`、`raidGearDropChance`；
+  - 契约测试的时间相关随机（`raidContractOffers` 会随日期换报价）。
+- 就地修复：
+  - 契约测试固定挑选 `need>1` 的报价（原先 off[0] 随机到「猎杀 need=1」会让 2 条断言假红）；
+  - `verify` 模块加载失败计入 `loadFail` 并成为正式断言（原先 `LOAD FAIL` 只打印，不报错）；
+  - 新增 `src/raid-art.js`（角色/枪械/地面/道路/室内/墙体），接入 `index.html` 与 `verify` 加载清单。
+- 发现但不修（需决策）：
+  - 3D 第一人称已使用独立 viewmodel，本轮只重做了默认 2D 俯视美术；
+  - 更复杂的敌人 AI / 地图拓扑属于玩法层，见最终说明中的建议清单。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：
+  - `node check_version.js` → 全部通过
+  - `node verify.cjs` → 1308 passed / 0 failed（连跑 3 次一致）
+  - `npx eslint src/` → 0 error
+  - `node tools/review_check.cjs --strict` → PASS（无硬违规）；待人工确认 4 项
+  - `npm run test:e2e` → 42 passed / 0 failed；0 pageerror；0 console.error
+  - 本地实机截图复核：角色暗色战术服 + 护目镜 + 手持枪械；地图新增碎石/草簇/水洼/墙体板缝/室内棋盘砖
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。Boss 紫枪单把掉率 20% → 9%，保底整枪份额 1/4 → 1/8，且只 35% 出紫。
+- 遗留提醒：`verify` 的 1308 条里仍有源码护栏，重构改名时需同步；后续玩法改进建议见对话总结。

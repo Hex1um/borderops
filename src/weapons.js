@@ -925,53 +925,136 @@ function gunModelSpec(gun){
 
 // 在 Canvas 上画枪（已 translate 到持枪点、rotate 到朝向；枪朝 +x 方向）
 function drawGunCanvas(ctx, spec, scale, bodyC, accC){
+  /* v0.42.0：枪械模型升级 —— 从「几个描边矩形」改成带明暗渐变、枪托镂空、护木散热孔、
+     抛壳窗、导轨、握把/扳机护圈、弹匣斜角、瞄具镜片高光、枪口装置与品质色饰条。
+     仍然是纯 Canvas 程序化绘制，所有配件槽位继续体现在轮廓上。 */
   const L=spec.len*scale, B=spec.barrel*scale;
-  const stroke=(x,y,w,h)=>{ ctx.strokeStyle="#0d0a07"; ctx.lineWidth=1.4; ctx.strokeRect(x,y,w,h); };
+  const lw=Math.max(0.85, 1.2*scale);
+  const line="#07090c";
+  const light=hexLighten(bodyC, 0.34);
+  const dark=hexLighten(bodyC, -0.40);
+  const rr=(x,y,w,h,r)=>{
+    ctx.beginPath();
+    if(ctx.roundRect) ctx.roundRect(x,y,w,h,r);
+    else ctx.rect(x,y,w,h);
+  };
   ctx.save();
-  // 枪托（向后 -x）
+  // 投影（让枪身从地面/界面底色里浮起来）
+  ctx.fillStyle="rgba(0,0,0,0.28)";
+  rr(-L*0.54+1.2*scale, -3.4*scale+1.6*scale, L*0.86+B*0.62, 9*scale, 2.4*scale); ctx.fill();
+
+  // 枪托：前端窄、尾端宽的镂空托
   if(spec.stock){
-    ctx.fillStyle=bodyC; ctx.fillRect(-L*0.52, -3.2*scale, L*0.22, 6.4*scale); stroke(-L*0.52, -3.2*scale, L*0.22, 6.4*scale);
+    const sx=-L*0.56, sw=L*0.28, sy=-4.2*scale, sh=8.4*scale;
+    const g=ctx.createLinearGradient(0,sy,0,sy+sh);
+    g.addColorStop(0,light); g.addColorStop(0.55,bodyC); g.addColorStop(1,dark);
+    ctx.fillStyle=g; ctx.strokeStyle=line; ctx.lineWidth=lw;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy+1.6*scale);
+    ctx.lineTo(sx+sw*0.18, sy);
+    ctx.lineTo(sx+sw, sy+1.2*scale);
+    ctx.lineTo(sx+sw*0.90, sy+sh*0.5);
+    ctx.lineTo(sx+sw, sy+sh-1.2*scale);
+    ctx.lineTo(sx+sw*0.18, sy+sh);
+    ctx.lineTo(sx, sy+sh-1.6*scale);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="#171c22";
+    rr(sx-1.8*scale, sy, 2.6*scale, sh, 0.8*scale); ctx.fill();
+    ctx.fillStyle="rgba(0,0,0,0.28)";
+    rr(sx+sw*0.28, sy+sh*0.30, sw*0.38, sh*0.40, 1.2*scale); ctx.fill();
   }
-  // 机匣/主体
-  ctx.fillStyle=bodyC; ctx.fillRect(-L*0.30, -5*scale, L*0.62, 10*scale); stroke(-L*0.30, -5*scale, L*0.62, 10*scale);
-  // 枪管（向前 +x，颜色由配件/弹种决定）
-  ctx.fillStyle=accC; ctx.fillRect(L*0.30, -2.6*scale, B*scale*0.62, 5.2*scale); stroke(L*0.30, -2.6*scale, B*scale*0.62, 5.2*scale);
-  // 瞄具
-  if(spec.optic){
-    ctx.fillStyle="#1b1b22"; ctx.fillRect(-L*0.04, -10*scale, 9*scale, 5*scale); stroke(-L*0.04, -10*scale, 9*scale, 5*scale);
-    ctx.fillStyle=accC;      ctx.fillRect(-L*0.01, -9*scale, 3*scale, 3*scale);
-  }
+
+  // 机匣
+  const rx=-L*0.30, rw=L*0.66, ry=-5.2*scale, rh=10.4*scale;
+  const rg=ctx.createLinearGradient(0,ry,0,ry+rh);
+  rg.addColorStop(0,light); rg.addColorStop(0.34,bodyC); rg.addColorStop(1,dark);
+  ctx.fillStyle=rg; ctx.strokeStyle=line; ctx.lineWidth=lw;
+  rr(rx,ry,rw,rh,1.7*scale); ctx.fill(); ctx.stroke();
+  // 顶部导轨
+  ctx.fillStyle="rgba(0,0,0,0.42)";
+  ctx.fillRect(rx+rw*0.12, ry-1.1*scale, rw*0.72, 1.2*scale);
+  // 抛壳窗 + 拉机柄
+  ctx.fillStyle="#0c1014"; rr(rx+rw*0.44, ry+2.3*scale, rw*0.19, rh*0.30, 0.6*scale); ctx.fill();
+  ctx.fillStyle="#1a2026"; ctx.fillRect(rx+rw*0.22, ry+rh*0.52, rw*0.14, 1.7*scale);
+
+  // 护木
+  const hgx=L*0.28, hgw=Math.max(2*scale, B*0.68);
+  const hg=ctx.createLinearGradient(0,-4.2*scale,0,4.2*scale);
+  hg.addColorStop(0,light); hg.addColorStop(0.5,bodyC); hg.addColorStop(1,dark);
+  ctx.fillStyle=hg; ctx.strokeStyle=line; ctx.lineWidth=lw;
+  rr(hgx-2*scale, -4.1*scale, hgw*0.62+2*scale, 8.2*scale, 1.4*scale); ctx.fill(); ctx.stroke();
+  ctx.fillStyle="rgba(0,0,0,0.42)";
+  for(let i=0;i<3;i++) ctx.fillRect(hgx+2*scale+i*hgw*0.12, -2.3*scale, hgw*0.055, 1.6*scale);
+
+  // 枪管
+  const bx=hgx+hgw*0.56, bw=Math.max(2*scale, B*0.62-hgw*0.56+2*scale);
+  const bg=ctx.createLinearGradient(0,-2.8*scale,0,2.8*scale);
+  bg.addColorStop(0,"#98a4b1"); bg.addColorStop(0.42,accC); bg.addColorStop(1,"#252c34");
+  ctx.fillStyle=bg; ctx.strokeStyle=line; ctx.lineWidth=Math.max(0.7,lw*0.8);
+  rr(bx, -2.4*scale, bw, 4.8*scale, 0.8*scale); ctx.fill(); ctx.stroke();
+
   // 枪口装置
   if(spec.muzzle){
-    ctx.fillStyle="#3a3f47"; ctx.fillRect(L*0.30 + B*scale*0.62, -3.8*scale, 4*scale, 7.6*scale);
-    stroke(L*0.30 + B*scale*0.62, -3.8*scale, 4*scale, 7.6*scale);
+    const mx=bx+bw;
+    ctx.fillStyle="#2d353e"; ctx.strokeStyle=line; ctx.lineWidth=Math.max(0.7,lw*0.8);
+    rr(mx, -3.5*scale, 5*scale, 7*scale, 1.1*scale); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="rgba(0,0,0,0.55)";
+    for(let i=0;i<2;i++) ctx.fillRect(mx+1.3*scale, -2.1*scale+i*2.7*scale, 2.5*scale, 1.0*scale);
   }
-  // 下挂（护木下）
+
+  // 握把
+  ctx.fillStyle="#1b2127"; ctx.strokeStyle=line; ctx.lineWidth=lw*0.9;
+  ctx.beginPath();
+  ctx.moveTo(-L*0.13, 5*scale); ctx.lineTo(-L*0.02, 5*scale);
+  ctx.lineTo(-L*0.07, 14*scale); ctx.lineTo(-L*0.18, 13*scale); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle="rgba(255,255,255,0.08)";
+  ctx.fillRect(-L*0.115, 7*scale, L*0.055, 1.1*scale);
+
+  // 扳机护圈
+  ctx.strokeStyle="rgba(0,0,0,0.65)"; ctx.lineWidth=Math.max(0.7,lw*0.8);
+  ctx.beginPath(); ctx.arc(-L*0.02, 8.2*scale, 3.1*scale, 0, Math.PI); ctx.stroke();
+
+  // 弹匣（斜角弹匣井）
+  if(spec.mag){
+    ctx.fillStyle="#181e24"; ctx.strokeStyle=line; ctx.lineWidth=lw*0.85;
+    ctx.beginPath();
+    ctx.moveTo(-L*0.09, 5.4*scale); ctx.lineTo(L*0.015, 5.4*scale);
+    ctx.lineTo(L*0.065, 17.2*scale); ctx.lineTo(-L*0.035, 17.2*scale); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle="rgba(255,255,255,0.10)"; ctx.fillRect(-L*0.05, 7*scale, L*0.055, 1.1*scale);
+  }
+
+  // 下挂
   if(spec.underbarrel){
-    ctx.fillStyle=accC; ctx.fillRect(L*0.18, 5*scale, 11*scale, 4*scale); stroke(L*0.18, 5*scale, 11*scale, 4*scale);
+    ctx.fillStyle=accC; ctx.strokeStyle=line; ctx.lineWidth=lw*0.8;
+    rr(L*0.16, 4.4*scale, 11*scale, 4.4*scale, 1.2*scale); ctx.fill(); ctx.stroke();
   }
-  // 握把 / 弹匣井
-  ctx.fillStyle=bodyC; ctx.fillRect(-L*0.12, 5*scale, 5.5*scale, 8*scale); stroke(-L*0.12, 5*scale, 5.5*scale, 8*scale);
-  /* v0.34.0：以下四件此前只影响数值、不影响外观，现在都画出来 */
-  if(spec.mag){                       // 弹匣：握把前方一段更长的匣体
-    ctx.fillStyle="#232830"; ctx.fillRect(-L*0.05, 5*scale, 6*scale, 11*scale);
-    stroke(-L*0.05, 5*scale, 6*scale, 11*scale);
+
+  // 瞄具 / 瞄准镜
+  if(spec.scope){
+    ctx.fillStyle="#11161c"; ctx.strokeStyle=line; ctx.lineWidth=lw*0.85;
+    rr(-L*0.10, -13.8*scale, 15.5*scale, 6.4*scale, 1.9*scale); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=accC; ctx.beginPath(); ctx.arc(L*0.00, -10.6*scale, 2.3*scale, 0, 6.2832); ctx.fill();
+    ctx.fillStyle="rgba(255,255,255,0.40)"; ctx.beginPath(); ctx.arc(-0.5*scale, -11.2*scale, 0.75*scale, 0, 6.2832); ctx.fill();
+    ctx.fillStyle="#191f26";
+    ctx.fillRect(-L*0.04, -7.6*scale, 2.2*scale, 2.8*scale);
+    ctx.fillRect(L*0.04, -7.6*scale, 2.2*scale, 2.8*scale);
+  } else if(spec.optic){
+    ctx.fillStyle="#151b21"; ctx.strokeStyle=line; ctx.lineWidth=lw*0.8;
+    rr(-L*0.04, -9.9*scale, 9.5*scale, 5.0*scale, 1.3*scale); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=accC; ctx.fillRect(-L*0.01, -8.7*scale, 3.0*scale, 2.5*scale);
   }
-  if(spec.trigger){                   // 扳机：机体下缘的小护圈
-    ctx.fillStyle="#3a3f47"; ctx.fillRect(-L*0.02, 6.4*scale, 3.2*scale, 3*scale);
-  }
-  if(spec.body){                      // 机匣强化：主体上沿加一层，枪看起来更厚重
-    ctx.fillStyle="#2a2f38"; ctx.fillRect(-L*0.28, -6.8*scale, L*0.58, 3*scale);
-  }
-  if(spec.core){                      // 改装模块：顶部凸块
-    ctx.fillStyle=accC; ctx.fillRect(-L*0.20, -8.4*scale, 6*scale, 2.6*scale);
-    stroke(-L*0.20, -8.4*scale, 6*scale, 2.6*scale);
-  }
-  if(spec.scope){                     // 瞄准镜：比普通瞄具更高更长
-    ctx.fillStyle="#15181e"; ctx.fillRect(-L*0.07, -13*scale, 14*scale, 6*scale);
-    stroke(-L*0.07, -13*scale, 14*scale, 6*scale);
-    ctx.fillStyle=accC; ctx.fillRect(L*0.01, -11.6*scale, 3.4*scale, 3.2*scale);
-  }
+
+  // 机匣强化 / 改装模块
+  if(spec.body){ ctx.fillStyle="#242b34"; rr(-L*0.28, -7.2*scale, L*0.56, 2.6*scale, 0.8*scale); ctx.fill(); }
+  if(spec.core){ ctx.fillStyle=accC; ctx.strokeStyle=line; ctx.lineWidth=lw*0.7;
+    rr(-L*0.20, -10.1*scale, 6.6*scale, 2.8*scale, 0.8*scale); ctx.fill(); ctx.stroke(); }
+
+  // 品质 / 元素饰条
+  ctx.fillStyle=accC; ctx.globalAlpha=0.9;
+  ctx.fillRect(rx+rw*0.10, ry+1.0*scale, rw*0.44, 1.0*scale);
+  ctx.globalAlpha=1;
   ctx.restore();
 }
 

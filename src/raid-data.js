@@ -261,6 +261,9 @@ const RAID_FEE_CAP_K  = 2.6;     // 车费天花板倍数
  *   纯函数、不碰 RNG —— 联机两端与 verify 复算结果一致。 */
 const RAID_GEAR_DROP_ANCHOR = 5;     // 锚点档位
 const RAID_GEAR_DROP_P      = 0.10;  // 锚点档掉率
+/* v0.42.0（用户要求）：Boss 掉落高级枪械的概率调小。仅对 bounty 的枪械生效，
+   护甲 / 头盔 / 材料掉率不变；Boss 保底战利品里的「整枪」份额也同步从 1/4 降到 1/8。 */
+const RAID_BOSS_GUN_DROP_MUL = 0.45;
 function raidGearDropChance(tier){
   const t=M.clamp(Math.round(Number(tier)||1), 1, 12);
   return M.clamp(RAID_GEAR_DROP_P * Math.pow(2, RAID_GEAR_DROP_ANCHOR - t), 0.004, 1);
@@ -1196,15 +1199,18 @@ function raidBountyLoot(){
   out.push(pt);
   // ③ 装备三选一（护甲 / 头盔 / 整枪），品质至少 T3
   const qt=RNG.ri(3,4);
-  const pick=RNG.ri(0,3);
-  if(pick===0)      out.push(raidMakeArmor(RNG.ri(4,6), qt));
-  else if(pick===1) out.push(raidMakeHelmet(RNG.ri(4,6), qt));
-  else if(pick===3) out.push(raidMakeShield(RNG.ri(4,6), qt));
+  /* v0.42.0：Boss 保底三件里「整枪」份额 1/4 → 1/8，且紫色只在枪分支里 35% 出。
+     护甲 / 头盔 / 护盾分支保持原概率（pick 0~1 甲 / 2~3 盔 / 4~6 盾 / 7 枪）。 */
+  const pick=RNG.ri(0,7);
+  if(pick<2)      out.push(raidMakeArmor(RNG.ri(4,6), qt));
+  else if(pick<4) out.push(raidMakeHelmet(RNG.ri(4,6), qt));
+  else if(pick<7) out.push(raidMakeShield(RNG.ri(4,6), qt));
   else {
-    const g=blGunGen(24, { type:RNG.pick(RAID_GUN_TYPES), rarity:RAID_TIER_TO_RARITY[qt] });
+    const gqt=RNG.chance(0.35)?4:3;
+    const g=blGunGen(24, { type:RNG.pick(RAID_GUN_TYPES), rarity:RAID_TIER_TO_RARITY[gqt] });
     ensureGunAffixes(g);
     g.uid="bq"+Math.floor(Math.random()*1e9).toString(36); g.kind="weapon";
-    g.qTier=qt; g.qName=RAID_TIERS[qt].name; g.qColor=RAID_TIERS[qt].color;
+    g.qTier=gqt; g.qName=RAID_TIERS[gqt].name; g.qColor=RAID_TIERS[gqt].color;
     out.push(g);
   }
   return out;

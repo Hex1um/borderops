@@ -628,7 +628,8 @@ Object.assign(Raid, {
     const lostGuns=[];     // 枪没掉出来（走「同等级配件 ×2~3」补偿）
     if(bot.gun){
       const gt=rarIdx(bot.gun)+1;                       // 品质档 → tier
-      if(RNG.chance(pOfTier(gt))){
+      /* v0.42.0：Boss 的枪掉率再乘 RAID_BOSS_GUN_DROP_MUL（0.45），高级枪不再满地爆 */
+      if(RNG.chance(pOfTier(gt) * (bot.bounty ? RAID_BOSS_GUN_DROP_MUL : 1))){
         const g=Object.assign({}, bot.gun);
         g.kind="weapon"; g.uid=mkUid("bg");
         drops.push(g);
@@ -648,7 +649,7 @@ Object.assign(Raid, {
     /* 背包里的备用枪 / 护甲：同样按品阶表，且再折一半（它本来就是没换上手的那把） */
     for(const w of (bot.inv.weapons||[]).slice(0,1)){
       const wt=rarIdx(w)+1;
-      if(!RNG.chance(pOfTier(wt)*0.5)) { lostGuns.push({ tier:wt, ilvl:w.ilvl||8 }); continue; }
+      if(!RNG.chance(pOfTier(wt)*0.5*(bot.bounty ? RAID_BOSS_GUN_DROP_MUL : 1))) { lostGuns.push({ tier:wt, ilvl:w.ilvl||8 }); continue; }
       const g=Object.assign({},w); g.kind="weapon"; g.uid=mkUid("bw"); drops.push(g);
     }
     for(const a of (bot.inv.armors||[]).slice(0,1)){ if(RNG.chance(0.35)) drops.push(a); }

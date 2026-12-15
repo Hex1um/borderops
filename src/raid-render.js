@@ -187,13 +187,15 @@ const RenderRaid = {
     } else if(k==="tree"){
       // 常绿树：树冠由三层同心椭圆叠加，顶端高光，俯视角识别度高
       const cx=x+w/2, cy=y+h/2, r=w/2;
+      ctx.fillStyle="rgba(0,0,0,0.30)";
+      ctx.beginPath(); ctx.ellipse(cx+5,cy+7,r*1.02,r*0.92,0,0,6.2832); ctx.fill();
       ctx.fillStyle="rgba(20,34,18,0.96)";
       ctx.beginPath(); ctx.ellipse(cx,cy,r*1.0,r*0.94,0,0,6.2832); ctx.fill();
       ctx.fillStyle=p.fill;
       ctx.beginPath(); ctx.ellipse(cx,cy,r*0.80,r*0.74,0,0,6.2832); ctx.fill();
       ctx.fillStyle="rgba(66,92,46,0.95)";
       ctx.beginPath(); ctx.ellipse(cx-r*0.18,cy-r*0.16,r*0.50,r*0.46,0,0,6.2832); ctx.fill();
-      ctx.fillStyle="rgba(96,128,68,0.55)";
+      ctx.fillStyle="rgba(128,162,92,0.68)";
       ctx.beginPath(); ctx.ellipse(cx-r*0.22,cy-r*0.22,r*0.24,r*0.20,0,0,6.2832); ctx.fill();
     } else if(k==="railcar"){
       // 货运车厢：深色车体 + 侧板棱线 + 顶部高光
@@ -422,7 +424,7 @@ const RenderRaid = {
     const vw=v.w/z, vh=v.h/z;
 
     // 地图底面
-    ctx.fillStyle="#0d1114"; ctx.fillRect(0,0,RAID_MAP_W,RAID_MAP_H);
+    ctx.fillStyle="#12191c"; ctx.fillRect(0,0,RAID_MAP_W,RAID_MAP_H);
 
     /* ---- 地表分区（大块弱色差，让荒野有“地貌”而不是一堵墙一样的纯色） ---- */
     const ZS=560;
@@ -431,7 +433,7 @@ const RenderRaid = {
     for(let gy=zy0;gy<=zy1;gy++){
       for(let gx=zx0;gx<=zx1;gx++){
         const hv=R._hash2(gx*7+3, gy*11+5);
-        ctx.fillStyle = hv<0.32 ? "#14191b" : hv<0.62 ? "#101618" : hv<0.84 ? "#181a1c" : "#0c1012";
+        ctx.fillStyle = hv<0.32 ? "#1b2225" : hv<0.62 ? "#151d20" : hv<0.84 ? "#202527" : "#11181b";
         ctx.fillRect(gx*ZS, gy*ZS, ZS, ZS);
       }
     }
@@ -448,15 +450,16 @@ const RenderRaid = {
     /* ---- 道路 / 门外铺装 ---- */
     for(const rd of R.roads){
       if(rd.x>cam.x+vw+40||rd.x+rd.w<cam.x-40||rd.y>cam.y+vh+40||rd.y+rd.h<cam.y-40) continue;
-      ctx.fillStyle="rgba(52,50,43,0.62)"; ctx.fillRect(rd.x,rd.y,rd.w,rd.h);
+      ctx.fillStyle="rgba(66,64,55,0.78)"; ctx.fillRect(rd.x,rd.y,rd.w,rd.h);
       ctx.fillStyle="rgba(96,92,78,0.20)"; ctx.fillRect(rd.x,rd.y,rd.w,2);
+      RaidArt.roadDetail(ctx, rd);
       // 中线虚线
       if(rd.w>=rd.h && rd.w>420){
-        ctx.strokeStyle="rgba(150,140,100,0.13)"; ctx.lineWidth=3; ctx.setLineDash([26,30]);
+        ctx.strokeStyle="rgba(170,158,112,0.26)"; ctx.lineWidth=3; ctx.setLineDash([26,30]);
         ctx.beginPath(); ctx.moveTo(rd.x,rd.y+rd.h/2); ctx.lineTo(rd.x+rd.w,rd.y+rd.h/2); ctx.stroke();
         ctx.setLineDash([]);
       } else if(rd.h>rd.w && rd.h>420){
-        ctx.strokeStyle="rgba(150,140,100,0.13)"; ctx.lineWidth=3; ctx.setLineDash([26,30]);
+        ctx.strokeStyle="rgba(170,158,112,0.26)"; ctx.lineWidth=3; ctx.setLineDash([26,30]);
         ctx.beginPath(); ctx.moveTo(rd.x+rd.w/2,rd.y); ctx.lineTo(rd.x+rd.w/2,rd.y+rd.h); ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -478,6 +481,9 @@ const RenderRaid = {
         ctx.fill();
       }
     }
+
+    /* v0.42.0：地面碎屑 / 草簇 / 裂纹 / 泥斑，只画视野内（确定性） */
+    RaidArt.groundDetail(ctx, cam, vw, vh);
 
     // 户外网格（弱化，避免抢视觉）
     ctx.strokeStyle="rgba(120,160,110,0.035)"; ctx.lineWidth=1;
@@ -622,11 +628,9 @@ const RenderRaid = {
       if(rm.x>cam.x+vw+200||rm.x+rm.w<cam.x-200||rm.y>cam.y+vh+200||rm.y+rm.h<cam.y-200) continue;
       /* v0.22.2：屋子里面是黑的（原来按 tint 上色，室内外几乎一样亮）。
          撤离区保留绿色标识，它不算室内。 */
-      ctx.fillStyle=rm.extract?"#25452f":"#010203";
-      ctx.globalAlpha=0.95; ctx.fillRect(rm.x,rm.y,rm.w,rm.h); ctx.globalAlpha=1;
-      ctx.fillStyle="rgba(0,0,0,0.16)"; ctx.fillRect(rm.x,rm.y,rm.w,rm.h);
+      RaidArt.roomFloor(ctx, rm);
       // 地面砖缝（横竖两层，提升质感）
-      ctx.strokeStyle="rgba(170,200,180,0.06)"; ctx.lineWidth=1;
+      ctx.strokeStyle="rgba(170,200,205,0.12)"; ctx.lineWidth=1;
       for(let gx=rm.x+40;gx<rm.x+rm.w;gx+=60){ ctx.beginPath();ctx.moveTo(gx,rm.y);ctx.lineTo(gx,rm.y+rm.h);ctx.stroke(); }
       for(let gy=rm.y+40;gy<rm.y+rm.h;gy+=60){ ctx.beginPath();ctx.moveTo(rm.x,gy);ctx.lineTo(rm.x+rm.w,gy);ctx.stroke(); }
       /* v0.31.0：按结构画出内院 / 装卸区 / 瓦砾 / 连廊地坪，
@@ -693,21 +697,7 @@ const RenderRaid = {
     for(const w of R.walls){
       if(w.kind!=="wall") continue;
       if(w.x>cam.x+vw+120||w.x+w.w<cam.x-120||w.y>cam.y+vh+120||w.y+w.h<cam.y-120) continue;
-      if(w.dam){
-        /* 坝体 —— 混凝土色 + 顶部栏板 + 朝水面一侧的水痕 */
-        ctx.fillStyle="#4b545c"; ctx.fillRect(w.x,w.y,w.w,w.h);
-        ctx.fillStyle="rgba(200,214,224,0.20)"; ctx.fillRect(w.x,w.y,w.w,6);
-        ctx.fillStyle="rgba(10,14,17,0.45)"; ctx.fillRect(w.x,w.y+w.h-7,w.w,7);
-        ctx.strokeStyle="rgba(120,170,200,0.30)"; ctx.lineWidth=2;
-        for(let sx=w.x+26; sx<w.x+w.w-10; sx+=58){
-          ctx.beginPath(); ctx.moveTo(sx,w.y+w.h-4); ctx.lineTo(sx,w.y+w.h-4-Math.min(26,w.h*0.4)); ctx.stroke();
-        }
-        ctx.strokeStyle="#0b0e10"; ctx.lineWidth=2; ctx.strokeRect(w.x,w.y,w.w,w.h);
-        continue;
-      }
-      ctx.fillStyle="#272d31"; ctx.fillRect(w.x,w.y,w.w,w.h);
-      ctx.fillStyle="rgba(170,195,205,0.16)"; ctx.fillRect(w.x,w.y,w.w,4);
-      ctx.strokeStyle="#0b0e10"; ctx.lineWidth=2; ctx.strokeRect(w.x,w.y,w.w,w.h);
+      RaidArt.wall(ctx, w);
     }
 
     /* v0.23.3：室内压暗放在光照层**之前** —— 只压地物与环境，不压手电。
@@ -718,7 +708,7 @@ const RenderRaid = {
     if(indoor>0.01){
       ctx.save();
       ctx.globalCompositeOperation="source-over";
-      ctx.fillStyle="rgba(2,3,5,"+(0.52*indoor).toFixed(3)+")";
+      ctx.fillStyle="rgba(2,3,5,"+(0.36*indoor).toFixed(3)+")";
       ctx.fillRect(cam.x, cam.y, vw, vh);
       ctx.restore();
     }
@@ -1056,104 +1046,62 @@ const RenderRaid = {
    *   空手（跑刀）画战术匕首 —— 跑刀流也能一眼认出来。
    *   局部坐标：+x = 朝向，握把在原点，单位是世界像素，最后按 r/15 缩放。 */
   handWeapon(ctx, o, r){
-    /* v0.29.0：2D 手持枪整体放大（RAID_2D_GUN_SCALE=1.4）——俯视角下枪身更清楚，
-       一眼能分辨手枪 / 步枪 / 狙击。锚点仍按 r 定位，只放大模型本身。 */
+    /* v0.42.0：俯视枪械改用与物品栏同一套 gunModelSpec / drawGunCanvas（枪托/护木/
+       机匣/弹匣/瞄具/枪口装置/品质色/元素色全都随配件变化），不再是旧的矩形拼装。
+       锚点仍在右手，放大倍率沿用 RAID_2D_GUN_SCALE。 */
     const k = (r/15) * RAID_2D_GUN_SCALE, ang = o.angle||0;
     const ca = Math.cos(ang), sa = Math.sin(ang);
-    // 右手：身体右前方（屏幕 y 向下时，(-sin, cos) 就是角色自己的右手边）
     ctx.save();
-    ctx.translate(o.x + ca*r*0.40 - sa*r*0.90, o.y + sa*r*0.40 + ca*r*0.90);
+    ctx.translate(o.x + ca*r*0.40 - sa*r*0.86, o.y + sa*r*0.40 + ca*r*0.86);
     ctx.rotate(ang);
-    ctx.scale(k, k);
-    // v0.21.2：开火后坐 —— 整枪沿朝向后退一点点，视觉上才「打得动」
-    if((o.kick||0)>0) ctx.translate(-Math.min(2.6,(o.kick||0)*1.9), 0);
-    const dark = "#1d2228", mid = "#333a42", edge = "#0a0d10";
-    const g = o.gun;
+    // 开火后坐：整枪沿朝向后退一点
+    if((o.kick||0)>0) ctx.translate(-Math.min(2.8,(o.kick||0)*2.0), 0);
+    const g=o.gun;
     if(!g){
       /* 战术匕首 */
-      ctx.fillStyle = mid; ctx.strokeStyle = edge; ctx.lineWidth = 1;
+      ctx.scale(k,k);
+      ctx.fillStyle="#22282e"; ctx.strokeStyle="#07090c"; ctx.lineWidth=1.2;
       ctx.beginPath();
-      ctx.moveTo(3,-2.4); ctx.lineTo(23,-0.8); ctx.lineTo(25,0); ctx.lineTo(23,0.8); ctx.lineTo(3,2.4);
+      ctx.moveTo(3,-2.6); ctx.lineTo(23,-1.1); ctx.lineTo(26.5,0); ctx.lineTo(23,1.1); ctx.lineTo(3,2.6);
       ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#93a0ac"; ctx.fillRect(4.5, 0.7, 17, 0.9);     // 刃口
-      ctx.fillStyle = dark;  ctx.fillRect(-1.6,-4.4, 3.4, 8.8);       // 护手
-      ctx.fillStyle = "#3b3f45"; ctx.fillRect(-8.6,-2.2, 7, 4.4);     // 握柄
-      ctx.fillStyle = "#12151a"; ctx.fillRect(-8.6,-2.2, 1.4, 4.4);
+      ctx.fillStyle="#9fb0bd"; ctx.beginPath();
+      ctx.moveTo(4,0.2); ctx.lineTo(23,0.5); ctx.lineTo(25.5,0); ctx.lineTo(4,1.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle="#12161a"; ctx.fillRect(-2,-4.6,3.8,9.2);
+      ctx.fillStyle="#3b4148"; ctx.fillRect(-9,-2.4,7.4,4.8);
       ctx.restore(); return;
     }
-    const S = {
-      pistol:  { body:9,  bh:5.0, bar:4,  mag:0,  stock:0,  scope:0, mw:2.2 },
-      smg:     { body:15, bh:5.2, bar:6,  mag:7,  stock:0,  scope:0, mw:2.0 },
-      shotgun: { body:19, bh:5.4, bar:12, mag:0,  stock:6,  scope:0, mw:2.6 },
-      rifle:   { body:18, bh:5.4, bar:12, mag:8,  stock:8,  scope:1, mw:2.0 },
-      sniper:  { body:20, bh:5.2, bar:17, mag:5,  stock:9,  scope:1, mw:1.7 },
-      launcher:{ body:20, bh:7.0, bar:6,  mag:0,  stock:0,  scope:0, mw:3.4 },
-    }[g.type] || { body:15, bh:5.2, bar:8, mag:6, stock:5, scope:0, mw:2.0 };
-    const acc = raidGunColor(g);
-    const el = (g.element && g.element!=="none" && ELEMENTS[g.element]) ? ELEMENTS[g.element].color : null;
-    ctx.strokeStyle = edge; ctx.lineWidth = 1;
-    // 枪托（在握把之后）
-    if(S.stock){
-      ctx.fillStyle = dark;
-      ctx.beginPath();
-      ctx.moveTo(-1, -S.bh*0.45); ctx.lineTo(-1-S.stock, -S.bh*0.62);
-      ctx.lineTo(-1-S.stock, S.bh*0.62); ctx.lineTo(-1, S.bh*0.45);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
+    const spec = gunModelSpec(g);
+    const bodyC = (MANUFACTURERS[g.manufacturer]&&MANUFACTURERS[g.manufacturer].color)||"#3a3f47";
+    const accC = (g.element!=="none"&&ELEMENTS[g.element])?ELEMENTS[g.element].color:"#aab2bd";
+    ctx.scale(k,k);
+    if((o.reloadT||0)>0){ ctx.rotate(0.15); ctx.translate(-1.2, 1.7); }   // 换弹时枪口下压
+    drawGunCanvas(ctx, spec, 1.0, bodyC, accC);
+    /* 瞄具镜片反光：装备了 optic/scope 时在枪身顶部补一个金点，俯视角下更好认 */
+    if((g.parts||[]).some(p=>p.slot==="optic"||p.slot==="scope")){
+      ctx.fillStyle="#ffd23f"; ctx.globalAlpha=0.9;
+      ctx.beginPath(); ctx.arc(-spec.len*0.03, -10.4, 1.35, 0, 6.2832); ctx.fill();
+      ctx.globalAlpha=1;
     }
-    // 机匣
-    ctx.fillStyle = mid;
-    ctx.fillRect(-1, -S.bh/2, S.body, S.bh);
-    ctx.strokeRect(-1, -S.bh/2, S.body, S.bh);
-    // 品质色装饰条（和物品栏、浮字同一个颜色体系）
-    ctx.fillStyle = acc; ctx.globalAlpha = 0.85;
-    ctx.fillRect(S.body*0.22, -S.bh/2+0.6, S.body*0.5, 1.1);
-    ctx.globalAlpha = 1;
-    // 弹匣
-    if(S.mag){
-      ctx.fillStyle = dark;
-      ctx.fillRect(S.body*0.30, S.bh/2, 3.2, S.mag);
-      ctx.strokeRect(S.body*0.30, S.bh/2, 3.2, S.mag);
-    }
-    // 枪管
-    ctx.fillStyle = "#2a3037";
-    ctx.fillRect(S.body-1, -S.mw/2, S.bar+1, S.mw);
-    ctx.strokeRect(S.body-1, -S.mw/2, S.bar+1, S.mw);
-    if(el){                                   // 元素枪：枪口一圈发光
-      ctx.fillStyle = el; ctx.globalAlpha = 0.9;
-      ctx.fillRect(S.body+S.bar-1.6, -S.mw/2-0.4, 1.8, S.mw+0.8);
-      ctx.globalAlpha = 1;
-    }
-    // 瞄具
-    if(S.scope && (g.parts||[]).some(p=>(p.slot==="optic"||p.slot==="scope"))){
-      ctx.fillStyle = "#141a20";
-      ctx.fillRect(S.body*0.34, -S.bh/2-2.1, 5.5, 2.1);
-      ctx.fillStyle = "#ffd23f";
-      ctx.fillRect(S.body*0.34+0.8, -S.bh/2-1.7, 1.1, 1.1);
-    }
-    // v0.21.2：开火瞬间的枪口火光（和 3D 视图模型同一个 muzzleT 驱动）
+    const tip = spec.len*0.30 + spec.barrel*0.62 + (spec.muzzle ? spec.len*0.10 : 0);
     if((o.muzzleT||0)>0){
-      const mx=S.body+S.bar+1;
-      const flick=0.7+0.3*Math.random();
-      // 辉光：叠加混合，俯视角下才看得见（不来这一下就只有 2px 的小黄点）
+      const flick=0.72+0.28*Math.random();
       ctx.save();
       ctx.globalCompositeOperation="lighter";
-      const gr=6.5+S.mw*0.7;
-      const gl=ctx.createRadialGradient(mx+2, 0, 0, mx+2, 0, gr);
-      gl.addColorStop(0, "rgba(255,238,190,"+(0.85*flick).toFixed(2)+")");
-      gl.addColorStop(0.45, "rgba(255,186,86,"+(0.42*flick).toFixed(2)+")");
-      gl.addColorStop(1, "rgba(255,150,60,0)");
+      const gr=7.4+spec.barrel*0.10;
+      const gl=ctx.createRadialGradient(tip+2,0,0,tip+2,0,gr);
+      gl.addColorStop(0,"rgba(255,238,190,"+(0.85*flick).toFixed(2)+")");
+      gl.addColorStop(0.45,"rgba(255,186,86,"+(0.42*flick).toFixed(2)+")");
+      gl.addColorStop(1,"rgba(255,150,60,0)");
       ctx.fillStyle=gl;
-      ctx.beginPath(); ctx.arc(mx+2, 0, gr, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(tip+2,0,gr,0,6.2832); ctx.fill();
       ctx.restore();
-      // 星芒
-      const sp=4.2+S.mw*1.1;
+      const sp=4.6+spec.barrel*0.16;
       ctx.fillStyle="rgba(255,214,120,0.95)";
       ctx.beginPath();
-      ctx.moveTo(mx, -1.1); ctx.lineTo(mx+sp, -3.2);
-      ctx.lineTo(mx+sp*0.68, 0); ctx.lineTo(mx+sp, 3.2);
-      ctx.lineTo(mx, 1.1); ctx.closePath(); ctx.fill();
+      ctx.moveTo(tip,-1.2); ctx.lineTo(tip+sp,-3.6); ctx.lineTo(tip+sp*0.68,0);
+      ctx.lineTo(tip+sp,3.6); ctx.lineTo(tip,-1.2*-1); ctx.closePath(); ctx.fill();
       ctx.fillStyle="rgba(255,248,214,1)";
-      ctx.beginPath(); ctx.arc(mx+1.4, 0, 1.5, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(tip+1.4,0,1.6,0,6.2832); ctx.fill();
     }
     ctx.restore();
   },
@@ -1164,31 +1112,13 @@ const RenderRaid = {
     const at=raidArmorType(o), atCol=ARMOR_TYPE_COLOR[at]||ARMOR_TYPE_COLOR.flesh;
     // 阴影
     ctx.beginPath(); ctx.ellipse(o.x,o.y+r*0.5,r*0.95,r*0.5,0,0,6.2832); ctx.fillStyle="rgba(0,0,0,0.32)"; ctx.fill();
-    /* 玩家 / 队友：画真正的手持武器模型（枪型 / 品质色 / 元素枪口 / 瞄具，
-     * 空手则是战术匕首）；远处 AI 保留廉价的「枪线」，几十个单位不必每个都描一遍细节。 */
-    if(o.isPlayer || o.remote){
-      this.handWeapon(ctx, o, r);
-    } else {
-      // 枪（随枪型长度 / 弹种颜色变化，瞄具配件额外描金点）
-      const GUN_LEN={pistol:r+10,smg:r+14,shotgun:r+18,rifle:r+20,sniper:r+30,launcher:r+16};
-      const g=o.gun; const gLen=(g&&GUN_LEN[g.type])||(r+14);
-      const gCol=(g&&g.element!=="none"&&ELEMENTS[g.element])?ELEMENTS[g.element].color:"#2a2f35";
-      const gx=Math.cos(o.angle), gy=Math.sin(o.angle);
-      ctx.lineCap="round";
-      ctx.strokeStyle="#16191e"; ctx.lineWidth=5.5;
-      ctx.beginPath(); ctx.moveTo(o.x,o.y); ctx.lineTo(o.x+gx*gLen, o.y+gy*gLen); ctx.stroke();
-      ctx.strokeStyle=gCol; ctx.lineWidth=2.4;
-      ctx.beginPath(); ctx.moveTo(o.x,o.y); ctx.lineTo(o.x+gx*gLen, o.y+gy*gLen); ctx.stroke();
-      if(g && (g.parts||[]).some(p=>(p.slot==="optic"||p.slot==="scope"))){
-        ctx.fillStyle="#ffd23f"; ctx.beginPath(); ctx.arc(o.x+gx*gLen*0.42, o.y+gy*gLen*0.42, 2.2,0,6.28); ctx.fill();
-      }
-    }
-    // 身体
-    ctx.beginPath(); ctx.arc(o.x,o.y,r,0,6.2832);
-    ctx.fillStyle=o.color; ctx.fill();
-    ctx.lineWidth=3; ctx.strokeStyle=(o.isPlayer||o.remote)?"#0a2a33":"#0d0a07"; ctx.stroke();
-    /* v0.41.0：受击白闪 —— 命中瞬间本体泛白并很快退掉。俯视角下没有受击动画时，
-       「打中了没有」全靠这一下（配合方向性火花，能立刻看出打没打穿）。 */
+    /* v0.42.0：俯视角色美术统一走 RaidArt（腿/背包/防弹衣/头盔/护目镜/手臂）。
+       玩家与队友用完整枪械模型，AI 用轻量枪械轮廓。 */
+    RaidArt.operator(ctx, o, r, ()=>{
+      if(o.isPlayer || o.remote){ this.handWeapon(ctx, o, r); }
+      else { RaidArt.aiGun(ctx, o, r); }
+    });
+    /* v0.41.0：受击白闪 —— 命中瞬间本体泛白并很快退掉。 */
     if((o._hitT||0)>0){
       ctx.save();
       ctx.globalAlpha=Math.min(0.72,(o._hitT/0.14)*0.72);
@@ -1196,8 +1126,7 @@ const RenderRaid = {
       ctx.beginPath(); ctx.arc(o.x,o.y,r*0.96,0,6.2832); ctx.fill();
       ctx.restore();
     }
-    /* v0.41.0：AI 的枪口火光。以前只有玩家 / 队友的持枪模型有 muzzleT 特效，
-       几十个 AI 开火只有一条曳光线，看不出「谁在打你」。这里在枪线末端补一小团暖光。 */
+    /* v0.41.0：AI 的枪口火光（muzzleT 驱动，AI 没有完整枪械特效，这里补暖光）。 */
     if(!o.isPlayer && !o.remote && (o.muzzleT||0)>0 && o.gun){
       const _gl={pistol:r+10,smg:r+14,shotgun:r+18,rifle:r+20,sniper:r+30,launcher:r+16}[o.gun.type]||r+16;
       const _mx=o.x+Math.cos(o.angle)*_gl, _my=o.y+Math.sin(o.angle)*_gl;
@@ -1278,10 +1207,6 @@ const RenderRaid = {
       ctx.fillStyle="#ffd23f"; ctx.font="bold 14px system-ui,sans-serif"; ctx.textAlign="center";
       ctx.fillText("★", o.x, o.y-r-20);
     }
-    // 朝向眼
-    ctx.fillStyle="#fff";
-    const ex=Math.cos(o.angle)*r*0.4, ey=Math.sin(o.angle)*r*0.4;
-    ctx.beginPath(); ctx.arc(o.x+ex,o.y+ey,r*0.22,0,6.28); ctx.fill();
     // 名字 + 血条（v0.14.10：名字后缀标注护甲类型，血条按类型着色）
     const atTag=(at!=="flesh")?(" ·"+ARMOR_TYPE_NAME[at]):"";
     if(o.remote){

@@ -53,7 +53,7 @@ vm.createContext(sandbox);
  * verify 用「聚合清单」加载：拆分后自动改用分片，未拆分时回退单文件 raid.js。
  * 懒加载模块（world/endless/dust2/br 等）在生产 HTML 里延迟注入，但 vm 逻辑回归
  * 仍全量加载，保证断言覆盖不因懒加载而缩水。 */
-const RAID_PARTS = ['raid-data','raid-legends','raid-geometry','raid-core','raid-ai','raid-fx','raid-core2','raid-core3','raid-render','raid-ui','raid-ui2'];
+const RAID_PARTS = ['raid-data','raid-legends','raid-geometry','raid-core','raid-ai','raid-fx','raid-core2','raid-core3','raid-art','raid-render','raid-ui','raid-ui2'];
 const hasParts = RAID_PARTS.every(n => fs.existsSync(path.join(SRC, n + '.js')));
 const raidModules = hasParts ? RAID_PARTS : ['raid'];
 const LAZY_PARTS = ['world', 'endless', 'dust2', 'br'];   // 生产环境按需加载，vm 里始终加载
@@ -62,12 +62,12 @@ const LAZY_PARTS = ['world', 'endless', 'dust2', 'br'];   // 生产环境按需�
 const files = ['sanitize', 'config', 'util', 'store', 'weapons', 'items', 'shields', 'skills', 'player', 'enemies', 'combat',
   ...LAZY_PARTS.slice(0, 3), 'shop', 'input', 'render', 'ui', 'viewmode', 'fpview',
   ...raidModules, 'net', 'net-p2p', 'auction', LAZY_PARTS[3], 'save'];
-let loaded = 0;
+let loaded = 0, loadFail = 0;
 for (const f of files) {
   try {
     vm.runInContext(fs.readFileSync(path.join(SRC, f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });
     loaded++;
-  } catch (e) { console.log(`LOAD FAIL ${f}.js: ${e.message}`); }
+  } catch (e) { loadFail++; console.log(`LOAD FAIL ${f}.js: ${e.message}`); }
 }
 console.log(`loaded ${loaded}/${files.length} modules (main.js intentionally skipped)`);
 
@@ -87,6 +87,10 @@ function check(name, got, want, tol = 0.6) {
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(54)} got=${(+got).toFixed(2)} want=${(+want).toFixed(2)}`);
   ok ? pass++ : fail++;
 }
+/* v0.42.0（排查修复）：以前模块加载失败只打印一行 LOAD FAIL，不增加 fail 计数，
+   verify 依旧显示全绿 —— 这会把「整文件没执行」伪装成「通过」。现在直接计入门禁。 */
+check('全部模块加载成功（LOAD FAIL = 0）', loadFail, 0, 0.001);
+
 function mkTarget(o = {}) {
   return Object.assign({
     alive: true, isPlayer: false, remote: false, ghost: false,
@@ -1801,9 +1805,10 @@ check('3D 手电按墙顶/墙脚分成三段', /const wallBot = horizon \+ \(thi
 check('3D 条带边界取整对齐（不叠亮缝）', /Math\.round\(s\*w\/SEGS\)/.test(__fp2)?1:0, 1, 0.001);
 check('3D 探照灯被墙挡住不投光', /if\(zb\[c\] < depth - 24\) continue;/.test(__fp2)?1:0, 1, 0.001);
 check('3D 室内压暗 0.82（纯深色，不动暖色）', /0\.82\*indoor/.test(__fp2)?1:0, 1, 0.001);
-check('2D 室内压暗 0.52', /0\.52\*indoor/.test(__rd2)?1:0, 1, 0.001);
+check('2D 室内压暗 0.36（保留暗部但不吞掉地面纹理）', /0\.36\*indoor/.test(__rd2)?1:0, 1, 0.001);
 check('室内亮度按 dt 指数逼近（无硬切）', /this\.indoor \+ \(want-this\.indoor\)\*Math\.min\(1, dt\*4\.5\)/.test(raidSrc)?1:0, 1, 0.001);
-check('房间地面改纯黑 #010203', /rm\.extract\?"#25452f":"#010203"/.test(__rd2)?1:0, 1, 0.001);
+check('房间地面走 RaidArt.roomFloor（暗而可辨，不再纯黑一块）',
+  /RaidArt\.roomFloor\(ctx, rm\)/.test(__rd2) && /rm\.extract\s*\?\s*"#28492f"\s*:\s*"#121a1f"/.test(raidSrc)?1:0, 1, 0.001);
 
 /* --- 地面枪械对比面板 / 局时常量 / 撤离保底 --- */
 check('地面枪械对比面板存在', /_groundGunPanel\(ctx, R, c, v/.test(__rd2)?1:0, 1, 0.001);
@@ -2199,8 +2204,8 @@ check('热点半径与亮核位移仍由 RAID_FLASH 驱动',
  * 把刚提亮的亮度又打对折 —— 「参数翻倍、画面几乎没变亮」的真因。
  * 3D 的 _lighting 一直是先压暗后 lighter，2D 现在与它对齐。 */
 check('2D 室内压暗画在光照层之前（不压手电）',
-  __rd2.indexOf('0.52*indoor') >= 0 &&
-  __rd2.indexOf('0.52*indoor') < __rd2.indexOf('this._lightLayer(ctx, game, cam, vw, vh);') ? 1 : 0, 1, 0.001);
+  __rd2.indexOf('0.36*indoor') >= 0 &&
+  __rd2.indexOf('0.36*indoor') < __rd2.indexOf('this._lightLayer(ctx, game, cam, vw, vh);') ? 1 : 0, 1, 0.001);
 check('压暗层已从 render() 移到 scene()',
   __rd2.split('\n').slice(0, 40).join('\n').indexOf('0.52*indoor') < 0 ? 1 : 0, 1, 0.001);
 check('压暗用世界坐标覆盖可见区（scene 已有相机变换）',
@@ -3953,7 +3958,9 @@ const __contract = JSON.parse(G(`JSON.stringify((()=>{
   const stash={ creds:0, tokens:0, weapons:[], parts:[], armors:[], helmets:[], shields:[], materials:[], keys:[] };
   const offers=raidContractOffers(now);
   const kinds=offers.map(o=>o.kind);
-  const c=offers[0];
+  /* v0.42.0：offers[0] 可能是 need=1 的「猎杀」——第一次进度调用就完成，
+     后续断言会把「已完成」误判成「没累加」。固定选一条 need>1 的报价。 */
+  const c=offers.find(o=>o.need>1)||offers[0];
   raidContractAccept(stash, c, now);
   const active=!!raidContractActive(stash, now);
   const step=raidContractProgress(stash, c.kind, 1);         // 还差一次
@@ -4483,6 +4490,38 @@ check('HUD 定位全部锚定视口/安全区（钉死 ' + __hud.pinned.length +
   __hud.pinned.length, 0, 0.001);
 check('HUD 锚定规则仍被识别（防止选择器改名导致检查空转）',
   __hud.anchored >= 10 ? 1 : 0, 1, 0.001);
+
+console.log('');
+console.log('=== 65. v0.42.0（角色/枪械/地图美术升级 + Boss 高级枪掉率下调）===');
+
+const __art37 = fs.readFileSync(path.join(SRC,'raid-art.js'),'utf8');
+const __rd37  = fs.readFileSync(path.join(SRC,'raid-render.js'),'utf8');
+const __wp37  = fs.readFileSync(path.join(SRC,'weapons.js'),'utf8');
+const __c3g   = fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+const __d37   = fs.readFileSync(path.join(SRC,'raid-data.js'),'utf8');
+
+check('俯视角色由 RaidArt.operator 绘制（腿/躯干/头盔/护目镜/双手）',
+  /RaidArt\.operator\(ctx, o, r/.test(__rd37) && /operator\(ctx, o, r, drawWeapon\)/.test(__art37)?1:0, 1, 0.001);
+check('角色不再用纯色圆 + 白点眼睛', !/ctx\.arc\(o\.x\+ex,o\.y\+ey,r\*0\.22/.test(__rd37)?1:0, 1, 0.001);
+check('枪械模型走 drawGunCanvas（枪托/护木/弹匣/瞄具/渐变阴影）',
+  /drawGunCanvas\(ctx, spec, 1\.0/.test(__rd37) && /createLinearGradient/.test(__wp37)?1:0, 1, 0.001);
+check('地图地面有程序化点缀（碎石/草簇/裂纹/泥斑）',
+  /RaidArt\.groundDetail\(ctx, cam, vw, vh\)/.test(__rd37) && /groundDetail\(ctx, cam, vw, vh\)\{/.test(__art37)?1:0, 1, 0.001);
+check('道路有路肩/磨损斑，墙体有投影/板缝/角柱',
+  /RaidArt\.roadDetail\(ctx, rd\)/.test(__rd37) && /RaidArt\.wall\(ctx, w\)/.test(__rd37)
+  && /wall\(ctx, w\)\{/.test(__art37)?1:0, 1, 0.001);
+
+/* Boss 掉枪：紫色=档 4。普通同档 20%，Boss 要明显更低（<12%） */
+const __bossMul = G('RAID_BOSS_GUN_DROP_MUL');
+const __g4 = G('raidGearDropChance(4)');
+check('Boss 枪械掉率乘子存在且显著 <1（'+__bossMul.toFixed(2)+'）',
+  (typeof __bossMul==='number' && __bossMul>0 && __bossMul<0.6)?1:0, 1, 0.001);
+check('Boss 紫色枪实际掉率低于 12%（'+((__g4*__bossMul)*100).toFixed(1)+'% vs 普通 '+(__g4*100).toFixed(0)+'%）',
+  (__g4*__bossMul) < 0.12 ? 1 : 0, 1, 0.001);
+check('Boss 随身枪与备用枪都乘上乘子',
+  (__c3g.match(/bot\.bounty \? RAID_BOSS_GUN_DROP_MUL : 1/g)||[]).length >= 2 ? 1 : 0, 1, 0.001);
+check('Boss 保底战利品整枪份额降到 1/8（pick 0~7）',
+  /const pick=RNG\.ri\(0,7\)/.test(__d37) && /pick<2[^\n]*raidMakeArmor[\s\S]{0,180}pick<7[^\n]*raidMakeShield/.test(__d37)?1:0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
