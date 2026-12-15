@@ -213,3 +213,18 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 
 #### # Verdict（终审）
 - 通过。云端后端的 world-pack/world-prompt 同步重新部署后 fallback 输出同样加密。
+
+### v0.44.1 — 2026-12-15　第一人称持枪改为朝前透视缩短（顶面枪模）
+
+#### # Static（静态）
+- 检查面：`fpview.js` 持枪模型/锚点/旋转、verify 断言、实机截图；宣传片与封面生成。
+- 就地修复：`_gunModelForward` 用逐层宽度收窄模拟透视，枪托近、枪管远，瞄具/机匣顶面可见，枪口指向准星。
+- 发现但不修（需决策）：手臂仍为卡通粗袖套，未换成真实骨骼动画。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：`verify` 1335 passed / 0 failed；浏览器实机截图确认枪口指向中心准星、顶面可见、无 pageerror。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。宣传片已按最终画面重制；Toy 同步 v0.37.7 后上传。

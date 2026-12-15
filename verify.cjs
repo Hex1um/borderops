@@ -1045,7 +1045,7 @@ check('血条右侧不再有类型小方块', /o\.x\+w\/2\+3/.test(raidSrc) ? 1 
 check('开火写入 muzzleT / kick', /sh\.muzzleT = 0\.075/.test(raidSrc) && /sh\.kick = Math\.min/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('muzzleT / kick 每帧衰减', /o\.muzzleT=Math\.max\(0,\(o\.muzzleT\|\|0\)-dt\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('3D 枪口火焰改由 muzzleT 驱动', /if\(\(p\.muzzleT\|\|0\) > 0\)/.test(fpSrc) ? 1 : 0, 1, 0.001);
-check('3D 持枪竖握且放大（长度压缩 0.84 / 高度 1.02）', /const sxa=-0\.84\*sc, syb=1\.02\*sc/.test(fpSrc) ? 1 : 0, 1, 0.001);
+check('3D 持枪改为朝前透视缩短（局部枪管 -Y / 锚点下方 / 远小近大）', /const rotTop=-0\.36/.test(fpSrc) && /const scTop=0\.90\*sc/.test(fpSrc) && /w\*0\.675/.test(fpSrc) && /const per=y=>/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('3D 手臂在屏幕空间重画', /_fpArms\(ctx, w, h, fh, rh, gunAng/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('2D 手持模型有开火火光', /globalCompositeOperation="lighter"/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
@@ -4640,8 +4640,8 @@ check('新战区备用包显著加密（建筑≥24/地物≥145/箱≥85/敌≥
 check('提示词同步加密数量（建筑18~26/地物100~150/箱70~90/敌55~75）',
   /18~26 个/.test(__wpromptSrc) && /100~150 个/.test(__wpromptSrc) && /70~90 个/.test(__wpromptSrc) && /55~75 个/.test(__wpromptSrc)?1:0, 1, 0.001);
 
-check('第一人称枪口朝向准星（左上）而非竖在右侧',
-  /const rot=-2\.04 \+ kick\*0\.07/.test(__fp44) && /ax=w\*0\.635/.test(__fp44)?1:0, 1, 0.001);
+check('第一人称枪口朝画面深处准星且看到顶面',
+  /const rotTop=-0\.36/.test(__fp44) && /_gunModelForward\(ctx, p, g, true\)/.test(__fp44) && /朝前/.test(__fp44)?1:0, 1, 0.001);
 check('新增音效：脚步/抛壳/心跳/环境风声 全部接入',
   /footstep\(\)\{/.test(__util44) && /shell\(\)\{/.test(__util44) && /heartbeat\(\)\{/.test(__util44)
   && /ambient\(on\)\{/.test(__util44) && /SFX\.footstep\(\)/.test(__c2_44) && /SFX\.heartbeat\(\)/.test(__c2_44)
