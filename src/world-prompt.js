@@ -3,7 +3,7 @@
  *
  * 浏览器（经典脚本）与 server.js（require）共用同一份提示词，避免两份漂移。
  * 生成目标：一次请求输出一大片战区（约 6400×6400 世界单位）的全部内容，
- * 因为 Pollinations 免费层有频率限制，必须「一次喂饱、尽量少请求」。
+ * 因为 Pollinations 免费层有频率限制，必须「一次喂饱、尽量少请求」；新战区是较大的横带，内容要铺满整片区域，不留大片空地。
  * 系统提示词同时导出到 docs/WORLD_GEN_PROMPT.md 供人工审阅。
  * ========================================================================= */
 const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区生成器。游戏是俯视角/第一人称撤离射击：玩家从已探索区域走进新方向，你需要一次性生成一大片可玩的新战区（约 6400×6400 世界单位）。
@@ -31,13 +31,13 @@ const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区�
 - 所有内容必须落在 20~980 范围内，不要贴边、不要越界。
 
 数量要求（必须一次性输出大量内容，尽量接近上限，平台限流很紧）：
-- landmarks：8~12 个（地标名原创、有辨识度）
-- buildings：12~20 个（w,h 60~220；聚落/工厂/营地/仓库/站台等成片，不要全是孤零零小方块）
-- roads：6~10 条（贯通区域、连接建筑群与进入侧；宽或高至少 36，便于玩家绕行与回程）
-- props：70~120 个（kind 只能是：container, truck, barrier, crate, pipe, rock, bush, scrap, shelf, table, machine, sandbag, locker, tree）
-- containers：50~80 个（tier 1~3；kind 只能是：weapon, medical, armor, random, locked）
-- enemies：45~70 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0 或 1；elite 不超过总数的 8%，wraith/broodmother 各不超过 2 个）
-- decor：20~40 个（type 只能是：grass, rock, oil, stain, crack, blood）
+- landmarks：10~12 个（地标名原创、有辨识度）
+- buildings：18~26 个（w,h 60~220；聚落/工厂/营地/仓库/站台等成片，不要全是孤零零小方块）
+- roads：8~12 条（贯通区域、连接建筑群与进入侧；宽或高至少 36，便于玩家绕行与回程）
+- props：100~150 个（kind 只能是：container, truck, barrier, crate, pipe, rock, bush, scrap, shelf, table, machine, sandbag, locker, tree）
+- containers：70~90 个（tier 1~3；kind 只能是：weapon, medical, armor, random, locked）
+- enemies：55~75 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0 或 1；elite 不超过总数的 8%，wraith/broodmother 各不超过 2 个）
+- decor：30~50 个（type 只能是：grass, rock, oil, stain, crack, blood）
 
 玩法与布局要求：
 - 主题鲜明：结合探索方向、世界记忆与上一片线索，设计有连续性的新地带（例如公路/河谷/铁路/海岸/雪线向前延伸，传闻指向新据点）。

@@ -535,8 +535,9 @@ Object.assign(Raid, {
 
   /* ----------------------------- 更新 ----------------------------- */
   update(game, dt){
-    if(!this.active) return;
+    if(!this.active){ if(this._ambOn){ if(typeof SFX!=="undefined" && SFX.ambient) SFX.ambient(false); this._ambOn=false; } return; }
     if(typeof WorldGen!=="undefined") WorldGen.tick(this, dt, game);   // v0.43.0 靠近边界触发扩展
+    if(typeof SFX!=="undefined" && !this._ambOn && SFX.ambient && !SFX.isMuted()){ SFX.ambient(true); this._ambOn=true; }
     const act=Input.consume();
     if(act.pause){ this.shopOpen=null; game.pause(); return; }
     if(act.inv){
@@ -551,6 +552,17 @@ Object.assign(Raid, {
     }
 
     const p=this.player;
+    /* v0.44.0 拟真氛围：脚步（按实际移动速度）、低血量心跳 */
+    if(p && p.alive && typeof SFX!=="undefined" && !SFX.isMuted()){
+      if((p._mv||0)>0.25){
+        this._stepT=(this._stepT===undefined?0:this._stepT)-dt;
+        if(this._stepT<=0){ this._stepT=0.37; if(SFX.footstep) SFX.footstep(); }
+      } else if(this._stepT!==undefined && this._stepT>0.12) this._stepT=0.12;
+      if(p.hp < p.maxHP*0.35){
+        this._hbT=(this._hbT===undefined?0:this._hbT)-dt;
+        if(this._hbT<=0){ this._hbT=1.15; if(SFX.heartbeat) SFX.heartbeat(); }
+      } else this._hbT=0;
+    }
     if(this.hitFlash>0) this.hitFlash-=dt;
     if(this.stimT>0) this.stimT=Math.max(0,this.stimT-dt);
 

@@ -204,7 +204,7 @@ function hexLighten(hex, amt){
  * 所有节点都判空：没有音频设备 / 自动播放被拦时静音运行，不影响玩法。
  * ========================================================================= */
 const SFX = (function(){
-  let ctx=null, master=null, comp=null, noiseBuf=null, voices=0;
+  let ctx=null, master=null, comp=null, noiseBuf=null, voices=0, ambSrc=null, ambGain=null;
   let vol = 0.85, muted = false, prefsLoaded = false;
   /* 音量偏好走 Store（项目约定：只有 store.js 直连 localStorage）。
      util.js 比 store.js 先加载，所以这里**懒读**，第一次发声时再取。 */
@@ -451,6 +451,46 @@ const SFX = (function(){
       [523,659,784,1046].forEach((f,i)=>click(t+i*0.075,f,0.05,0.14,"triangle"));
     },
     ui(){ const c=ensure(); if(!c || muted) return; click(c.currentTime+0.001, 620, 0.035, 0.035,"triangle"); },
+    /* v0.44.0：脚步 / 抛壳 / 心跳 / 撤离滴声 + 环境风声（仍走同一压缩器/音量/静音） */
+    footstep(){
+      const c=ensure(); if(!c || muted) return;
+      const t=c.currentTime+0.001;
+      burst(t, 0.075, "lowpass", 320+Math.random()*130, 0.7, 0.030, {attack:0.006, mid:0.35, midGain:0.3});
+      noise(t+0.014, 0.030, "bandpass", 1200+Math.random()*500, 1.4, 0.012, 0.2, null);
+    },
+    shell(){
+      const c=ensure(); if(!c || muted) return;
+      const t=c.currentTime+0.001;
+      click(t, 3000+Math.random()*900, 0.012, 0.055, "triangle");
+      click(t+0.060, 2300+Math.random()*700, 0.007, 0.04, "sine");
+    },
+    heartbeat(){
+      const c=ensure(); if(!c || muted) return;
+      const t=c.currentTime+0.001;
+      sweep(t, 72, 44, 0.12, "sine", 0.10);
+      sweep(t+0.17, 62, 40, 0.11, "sine", 0.065);
+      noise(t, 0.09, "lowpass", 170, 0.7, 0.030, 0.2, null);
+    },
+    beep(freq, gain){
+      const c=ensure(); if(!c || muted) return;
+      click(c.currentTime+0.001, freq||880, gain||0.03, 0.07, "square");
+    },
+    ambient(on){
+      const c=ensure(); if(!c) return;
+      if(on){
+        if(ambSrc || muted) return;
+        try{
+          const src=c.createBufferSource(); src.buffer=noiseBuf; src.loop=true; src.playbackRate.value=0.23;
+          const f=c.createBiquadFilter(); f.type="bandpass"; f.frequency.value=360; f.Q.value=0.45;
+          const g=c.createGain(); const t=c.currentTime; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.035,t+1.8);
+          src.connect(f); f.connect(g); g.connect(comp); src.start(t);
+          ambSrc=src; ambGain=g;
+        }catch(e){ ambSrc=null; ambGain=null; }
+      } else if(ambSrc){
+        try{ const t=c.currentTime; if(ambGain) ambGain.gain.exponentialRampToValueAtTime(0.0001,t+0.25); ambSrc.stop(t+0.3); }catch(e){ /* 已停 */ }
+        ambSrc=null; ambGain=null;
+      }
+    },
     /* 音量 / 静音（设置面板或调试用；持久化经 Store） */
     setVolume(v){
       vol=Math.max(0,Math.min(1,Number(v)||0));

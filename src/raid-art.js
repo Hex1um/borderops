@@ -78,6 +78,19 @@ const RaidArt = {
     ctx.translate(o.x, o.y);
     ctx.rotate(o.angle || 0);
 
+    /* v0.44.0：行走扬尘（身后两团淡尘，随步频轻微摆动） */
+    if(moving){
+      const dph=Math.abs(Math.sin(ph*0.5));
+      ctx.fillStyle="rgba(170,156,128,"+(0.10+0.10*dph).toFixed(3)+")";
+      for(const sd of [-1,1]){
+        ctx.beginPath();
+        ctx.ellipse(-r*0.62 - dph*r*0.35, sd*r*0.34, r*0.34, r*0.16, sd*0.3, 0, 6.2832);
+        ctx.fill();
+      }
+      ctx.fillStyle="rgba(190,178,150,"+(0.07+0.08*(1-dph)).toFixed(3)+")";
+      ctx.beginPath(); ctx.ellipse(-r*0.95, 0, r*0.42, r*0.22, 0, 0, 6.2832); ctx.fill();
+    }
+
     /* ---- 腿：只露后方两只军靴，行走时交替前后摆 ---- */
     const legCol = this._tint(accent, 0.12);
     const leg = (side, sw)=>{
@@ -229,6 +242,18 @@ const RaidArt = {
       ctx.beginPath(); ctx.arc(r*0.10, 0, r*1.20, -1.02, 1.02);
       ctx.strokeStyle = "rgba(126,198,255,0.22)"; ctx.lineWidth = r*0.44; ctx.stroke();
       ctx.strokeStyle = "rgba(170,225,255,0.78)"; ctx.lineWidth = r*0.10; ctx.stroke();
+    }
+    /* v0.44.0：开火抛壳 —— 每发一枚铜色弹壳从右后抛出并下落淡出（muzzleT 驱动，无需新状态） */
+    if((o.muzzleT||0) > 0 && o.gun){
+      const eph=1-Math.max(0,Math.min(1,(o.muzzleT||0)/0.075));
+      ctx.save();
+      ctx.translate(r*0.16 + eph*r*1.35, r*0.92 - eph*r*0.85 + eph*eph*r*0.75);
+      ctx.rotate(eph*8.8);
+      ctx.fillStyle="rgba(214,176,92,"+(0.9*(1-eph*eph)).toFixed(2)+")";
+      ctx.fillRect(-r*0.11, -r*0.045, r*0.24, r*0.09);
+      ctx.fillStyle="rgba(255,236,170,"+(0.5*(1-eph)).toFixed(2)+")";
+      ctx.fillRect(-r*0.08, -r*0.045, r*0.12, r*0.035);
+      ctx.restore();
     }
     ctx.restore();
   },

@@ -193,3 +193,23 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 
 #### # Verdict（终审）
 - 通过。注意：Pollinations 免费层限流严格，失败会自动走 fallbackPack 并记录 errors 计数。
+
+### v0.44.0 — 2026-12-15　3D 静态立体障碍物 + 枪口指向准星 + 新战区加密 + 动效音效增强
+
+#### # Static（静态）
+- 检查面：`check`/`verify`（新增第 68 组 9 条）/`eslint`/`review:strict`/e2e；fpview 障碍物与持枪、
+  world-pack/prompt 密度、SFX 方法、2D/3D 动效；GitHub 候选库（ZzFX / jsfxr / canvas-js-3d / raycast FPS）调研。
+- 就地修复：3D 实体障碍改 `_propBox3D` 固定朝向盒体/8 边棱柱（法线剔除+顶面眼高+固定世界光向）；
+  枪身 `rot=-2.04` 指向准星；fallback 24 建筑/145 地物/85 箱/68 敌并同步提示词；脚步/抛壳/心跳/环境风声；
+  2D 扬尘/抛壳、3D 浮尘/呼吸/单位枪口火光。
+- 发现但不修（需决策）：未引入外部运行时库（保持零构建/零依赖与现有 WebAudio 总线）；
+  3D 岩石/棱柱为简化多边形，未做独立 OBJ 模型。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：`check` 全通过；`verify` 1335 passed / 0 failed；`eslint` 0 error；`review:strict` PASS；
+  `npm run test:e2e` 42 passed / 0 failed；本地 3D 实机截图确认容器为双面立体盒体、枪口指向准星。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。云端后端的 world-pack/world-prompt 同步重新部署后 fallback 输出同样加密。

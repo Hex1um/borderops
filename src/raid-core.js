@@ -133,7 +133,7 @@ const Raid = {
     this.elapsed=0; this.reinforceT=0; this._squadN=0;
     this.surgeIdx=0; this.airdrops=[];
     this.spawnGrace=8;                        // 开局 8 秒 AI 不主动锁定（玩家先开枪即失效）
-    this.spectate=false; this._ended=false;
+    this.spectate=false; this._ended=false; this._ambOn=false;
 
     this.stash=RaidStash.load();
     this.tokens=0;                            // 本局拾取的 GP 币（撤离才落袋）

@@ -4531,8 +4531,8 @@ const __wgenSrc = fs.readFileSync(path.join(SRC,'world-gen.js'),'utf8');
 const __wpromptSrc = fs.readFileSync(path.join(SRC,'world-prompt.js'),'utf8');
 
 /* ① 系统提示词与用户提示词 */
-check('系统提示词要求大包输出（敌人45~70/箱子50~80/地物70~120）',
-  /45~70 个/.test(__wpromptSrc) && /50~80 个/.test(__wpromptSrc) && /70~120 个/.test(__wpromptSrc)?1:0, 1, 0.001);
+check('系统提示词要求大包输出（敌人55~75/箱子70~90/地物100~150）',
+  /55~75 个/.test(__wpromptSrc) && /70~90 个/.test(__wpromptSrc) && /100~150 个/.test(__wpromptSrc)?1:0, 1, 0.001);
 check('提示词列出全部坐标/枚举约束（0~1000 / kind 白名单 / 只输出 JSON）',
   /0~1000/.test(__wpromptSrc) && /container, truck, barrier/.test(__wpromptSrc) && /只输出 JSON/.test(__wpromptSrc)?1:0, 1, 0.001);
 check('提示词携带世界记忆与上一次线索',
@@ -4557,7 +4557,7 @@ check('normalizePack 输出的枚举/长度/坐标全部被收口（name/theme/k
   (__w66P.theme==="ruins" && __w66P.propKinds[0]==="crate" && __w66P.cont[2]===3 && __w66P.name.indexOf("<")<0)?1:0, 1, 0.001);
 check('重型原型超过 2 个时自动裁剪（wraith/broodmother ≤2）', __w66P.heavy<=2?1:0, 1, 0.001);
 check('fallbackPack 达到丰富门槛（建筑/箱子/敌人/地物齐全）',
-  (__w66P.aRich && __w66P.aCounts.enemies>=45 && __w66P.aCounts.containers>=50 && __w66P.aCounts.props>=70)?1:0, 1, 0.001);
+  (__w66P.aRich && __w66P.aCounts.enemies>=55 && __w66P.aCounts.containers>=70 && __w66P.aCounts.props>=100 && __w66P.aCounts.buildings>=18)?1:0, 1, 0.001);
 check('fallbackPack 同种子确定、换方向/序号布局变化', (__w66P.same && __w66P.diffDir)?1:0, 1, 0.001);
 
 /* ③ 应用新战区：边界扩展 + 实体落进 Raid 数组 */
@@ -4576,8 +4576,8 @@ const __wapply = JSON.parse(G(`JSON.stringify((()=>{
 })())`));
 check('进入战区应用新图：北侧边界扩展到 -6400 并记录 sector',
   (__wapply.minY===-6400 && __wapply.exp===1 && __wapply.sectors===1 && __wapply.rooms>=12)?1:0, 1, 0.001);
-check('敌人/箱子/地物/建筑墙体全部落地（ops≥45+容器≥60/地物≥70/墙≥50）',
-  (__wapply.ops>=45 && __wapply.containers>=60 && __wapply.props>=70 && __wapply.walls>=50)?1:0, 1, 0.001);
+check('敌人/箱子/地物/建筑墙体全部落地（ops≥55+容器≥70/地物≥100/墙≥90）',
+  (__wapply.ops>=55 && __wapply.containers>=70 && __wapply.props>=100 && __wapply.walls>=90)?1:0, 1, 0.001);
 check('新战区可含医疗/武器/上锁箱与动态边界尺寸', (__wapply.containers>60 && __wapply.mapH===16000)?1:0, 1, 0.001);
 
 /* ④ 动态边界：导航网格支持负坐标 + 移动钳制走 world */
@@ -4609,6 +4609,46 @@ check('服务端调用 Pollinations 且系统提示词来自 world-prompt',
   && /WorldPrompt\.buildWorldMessages/.test(__w66Srv)?1:0, 1, 0.001);
 check('历史记录传给下一片（last 10 + totals + nextHint）',
   /history: \(st\.history \|\| \[\]\)\.slice\(-10\)/.test(__w66Srv) && /nextHint: last\.nextHint/.test(__w66Srv)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 68. v0.44.0（3D 静态立体障碍物 / 更密新战区 / 动效与音效增强）===');
+
+const __fp44 = fs.readFileSync(path.join(SRC,'fpview.js'),'utf8');
+const __art44 = fs.readFileSync(path.join(SRC,'raid-art.js'),'utf8');
+const __util44 = fs.readFileSync(path.join(SRC,'util.js'),'utf8');
+const __c2_44 = fs.readFileSync(path.join(SRC,'raid-core2.js'),'utf8');
+const __c3_44 = fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+
+check('3D 实体障碍走静态立体投影（盒体/棱柱，不再 billboard）',
+  /_propBox3D\(ctx, s\.obj, s\.hh/.test(__fp44) && /_isSolid3D\(q\)/.test(__fp44)
+  && /container:1, truck:1, crate:1, barrier:1/.test(__fp44) && /rock:1/.test(__fp44)?1:0, 1, 0.001);
+check('3D 立体面按世界朝向剔除（北/南/西/东 + 顶面），不随相机翻面',
+  /vis:p\.y<y0/.test(__fp44) && /vis:p\.y>y1/.test(__fp44) && /vis:p\.x<x0/.test(__fp44) && /vis:p\.x>x1/.test(__fp44)
+  && /this\.EYE_H > H - 2/.test(__fp44)?1:0, 1, 0.001);
+check('3D 受光用固定世界光向（静止明暗，不跟视角变）',
+  /const LX=-0\.55, LY=-0\.62, LZ=0\.56/.test(__fp44) && !/LZ=.*p\.x/.test(__fp44)?1:0, 1, 0.001);
+check('树/灌木/废料保留有机贴片，容器/箱/掩体/岩石为立体',
+  /@SOLID|_SOLID3D/.test(__fp44) && !/tree:1/.test(__fp44) && !/bush:1/.test(__fp44) && !/scrap:1/.test(__fp44)?1:0, 1, 0.001);
+
+const __dens44 = (()=>{
+  const p=WorldPack.fallbackPack({seed:'dense44',direction:'north',seq:1});
+  const c=WorldPack.counts(p);
+  return {b:c.buildings,pr:c.props,co:c.containers,en:c.enemies,de:c.decor,lm:c.landmarks,roads:c.roads};
+})();
+check('新战区备用包显著加密（建筑≥24/地物≥145/箱≥85/敌≥68）',
+  (__dens44.b>=24 && __dens44.pr>=145 && __dens44.co>=85 && __dens44.en>=68 && __dens44.roads>=10)?1:0, 1, 0.001);
+check('提示词同步加密数量（建筑18~26/地物100~150/箱70~90/敌55~75）',
+  /18~26 个/.test(__wpromptSrc) && /100~150 个/.test(__wpromptSrc) && /70~90 个/.test(__wpromptSrc) && /55~75 个/.test(__wpromptSrc)?1:0, 1, 0.001);
+
+check('第一人称枪口朝向准星（左上）而非竖在右侧',
+  /const rot=-2\.04 \+ kick\*0\.07/.test(__fp44) && /ax=w\*0\.635/.test(__fp44)?1:0, 1, 0.001);
+check('新增音效：脚步/抛壳/心跳/环境风声 全部接入',
+  /footstep\(\)\{/.test(__util44) && /shell\(\)\{/.test(__util44) && /heartbeat\(\)\{/.test(__util44)
+  && /ambient\(on\)\{/.test(__util44) && /SFX\.footstep\(\)/.test(__c2_44) && /SFX\.heartbeat\(\)/.test(__c2_44)
+  && /SFX\.shell\(\)/.test(__c3_44) && /SFX\.ambient\(true\)/.test(__c2_44)?1:0, 1, 0.001);
+check('2D 动效：行走扬尘 + 开火抛壳；3D：浮尘 + 待机呼吸 + 单位枪口火光',
+  /行走扬尘/.test(__art44) && /开火抛壳/.test(__art44) && /_motes\(ctx, w, h\)/.test(__fp44)
+  && /Math\.sin\(t\*1\.35\)\*2\.0/.test(__fp44) && /3D 敌人 \/ 队友开火枪口闪光/.test(__fp44)?1:0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
