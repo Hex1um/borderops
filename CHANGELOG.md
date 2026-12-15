@@ -12,6 +12,7 @@
 - Pollinations：legacy 端点必须显式 UA、且不能带 response_format/采样参数（会 400 误判模型），
   请求体收敛为 `{model:"openai-fast", messages}`；免费层限流/失败时仍走 `fallbackPack` 并落盘。
 - 如需稳定 AI 生成，部署环境应设置 `POLLINATIONS_API_KEY`（服务端自动切 gen.pollinations.ai）。
+- Pollinations 调用加短退避重试（最多 3 次，无 Key 时第二次换显式模型 `gpt-6-luna-classic`）；云端实测免费 Classic 端点仍可能 400/402/503（共享出口限流），届时自动落 `fallbackPack` 并照常写入 `world-state.json` / 参与下次种子链。
 - 门禁：check / verify 1326 / eslint 0 / e2e 42 通过。
 
 

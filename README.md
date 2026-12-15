@@ -157,6 +157,12 @@ Toy 是纯静态托管，不需要 `server.js`；联机会自动退到 WebRTC P2
 | `testshots/` / `test-report.json` / `mechanics-probe.json` | 冒烟截图与结构化测试报告（本地产物；`testshots/` 已 gitignore，不入库） |
 | `LICENSE` | 项目 MIT 许可（含第三方 PeerJS 声明） |
 
+## 云端后端（无限战区）
+
+- 云后端：`https://borderops-backend.app.workbuddy.host/?sharecode=VDNUBCPHHH`（`server.js`，负责 `/api/world/*`、`world-state.json` 与 Pollinations 调用）。
+- 前端默认调用该后端；如需自建，设置 `window.BORDER_WORLD_API` / `window.BORDER_WORLD_SHARECODE` 或同源部署。
+- 免费 Pollinations 限流较严（1 次/45s/网络，云端共享出口可能直接 429/503/400），失败会自动落 `fallbackPack` 并继续链式记录；稳定 AI 生成请在服务端设置 `POLLINATIONS_API_KEY`。
+
 ## GitHub Pages 部署说明
 
 本仓库已启用 GitHub Pages（静态托管）。**单机与 2~4 人联机都可在 Pages 上直接玩**：

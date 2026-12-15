@@ -549,25 +549,32 @@ async function worldCallPollinations(messages, seed, timeoutMs){
     throw new Error('mock mode');
   const key = String(process.env.POLLINATIONS_API_KEY || '').trim();
   const url = process.env.POLLINATIONS_URL || (key ? 'https://gen.pollinations.ai/v1/chat/completions' : 'https://text.pollinations.ai/openai');
-  /* v0.43.1：legacy 端点的 openai-fast 别名会 400（Invalid model），实测 'openai' 可用 */
-  const model = process.env.POLLINATIONS_MODEL || 'openai-fast';
-  /* 注意：legacy 端点对 temperature/top_p/max_tokens/seed/response_format 组合会误判模型（400），
-     云端实测最稳的请求体只有 model + messages；随机性由 system/user 里的世界种子链保证 */
-  const body = { model, messages };
-  /* v0.43.1：不带 UA 的 Node fetch 会被 legacy 端点误路由到无效模型别名（400），必须显式 UA */
-  const headers = { 'Content-Type':'application/json', 'Accept':'application/json', 'User-Agent':'BorderOps/1.0' };
-  if(key) headers['Authorization'] = 'Bearer ' + key;
-  const res = await fetch(url, { method:'POST', headers, body:JSON.stringify(body),
-    signal: AbortSignal.timeout(Math.max(2000, Number(timeoutMs) || 10000)) });
-  if(!res.ok){
-    let detail = '';
-    try{ detail = (await res.text()).replace(/\s+/g,' ').slice(0, 240); }catch(e){ /* 忽略 */ }
-    throw new Error('pollinations http ' + res.status + (detail ? (' ' + detail) : ''));
+  const baseModel = process.env.POLLINATIONS_MODEL || (key ? 'openai' : 'openai-fast');
+  /* 云端实测：无 API Key 时 legacy 端点会间歇性 400/402/503；换显式模型别名并短退避重试。
+     legacy 端点带 response_format / 采样参数 / 无 UA 也会被误判成无效模型，请求体保持最简。 */
+  const models = key ? [baseModel] : Array.from(new Set([baseModel, 'gpt-6-luna-classic']));
+  let lastErr = null;
+  for(let attempt = 0; attempt < 3; attempt++){
+    const model = models[Math.min(attempt, models.length - 1)];
+    try{
+      const res = await fetch(url, { method:'POST',
+        headers:{ 'Content-Type':'application/json', 'Accept':'application/json', 'User-Agent':'BorderOps/1.0',
+          ...(key ? { 'Authorization':'Bearer ' + key } : {}) },
+        body:JSON.stringify({ model, messages }),
+        signal: AbortSignal.timeout(Math.max(2500, Math.min(9000, Number(timeoutMs) || 10000))) });
+      if(res.ok){
+        const j = await res.json();
+        const txt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content)
+          || (j && j.choices && j.choices[0] && j.choices[0].text) || j;
+        return parseModelJson(txt);
+      }
+      let detail = '';
+      try{ detail = (await res.text()).replace(/\s+/g,' ').slice(0, 160); }catch(e){ /* 忽略 */ }
+      lastErr = new Error('pollinations http ' + res.status + (detail ? (' ' + detail) : ''));
+    }catch(e){ lastErr = e; }
+    if(attempt < 2) await new Promise(r=>setTimeout(r, 450 * (attempt + 1)));
   }
-  const j = await res.json();
-  const txt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content)
-    || (j && j.choices && j.choices[0] && j.choices[0].text) || j;
-  return parseModelJson(txt);
+  throw lastErr || new Error('pollinations failed');
 }
 
 function worldQueue(fn){
