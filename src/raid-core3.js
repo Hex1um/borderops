@@ -124,7 +124,7 @@ Object.assign(Raid, {
        并且**敌我都能听到** —— 远处 AI 的枪声是重要情报，以前完全静音。 */
     const sndKind = sh.gun.cat || sh.gun.type;
     if(sh.isPlayer){
-      this.spawnGrace=0; SFX.shoot(sndKind, {far:false});
+      this.spawnGrace=0; SFX.shoot(sndKind, {far:false}); if(SFX.shell) SFX.shell();
       /* v0.41.0：开火的后坐震屏按枪型给量 —— 手枪 0.9px、步枪 1.6px、狙击/霰弹 2.6px */
       const kk=(sh.gun.cat==="sniper"||sh.gun.type==="sniper"||sh.gun.type==="shotgun")?2.6
               :(sh.gun.cat==="smg"||sh.gun.type==="smg")?1.1:1.6;
@@ -1287,8 +1287,8 @@ Object.assign(Raid, {
     this._extractContractTicks();   // v0.39.0/0.40.0：搜刮 / 运货 / 死守三种契约一起结算
     if(!RaidStash.save(this.stash) && this.game && this.game.toast)
       this.game.toast("仓库写入失败：localStorage 可能已满，请清理后重试");
-    if(typeof ToyRank!=="undefined") ToyRank.submit();   // v0.37.1：撤离成功才上报 Toy 排行榜
-    this.game.state="raidover";
+    if(typeof ToyRank!=="undefined") ToyRank.submit();   // v0.37.1 撤离成功才上报 Toy 排行榜
+    this.game.state="raidover"; if(typeof SFX!=="undefined" && SFX.ambient) SFX.ambient(false);
     UI.raidResult({
       success:true, zone:zone?zone.name:"撤离点", creds:this.creds,
       returned:{ weapons:this.inv.weapons.length,
@@ -1335,7 +1335,7 @@ Object.assign(Raid, {
     this._recordBuyback(this.carried, recovered);   // v0.39.0：投保但没退回的 → 24h 内可 300% 赎回
     if(!RaidStash.save(this.stash) && this.game && this.game.toast)
       this.game.toast("仓库写入失败：localStorage 可能已满，请清理后重试");
-    this.game.state="raidover";
+    this.game.state="raidover"; if(typeof SFX!=="undefined" && SFX.ambient) SFX.ambient(false);
     UI.raidResult({
       success:false, reason, lost:{
         weapons:this.carried.weapons, armor:this.carried.armor, helmet:this.carried.helmet, shield:this.carried.shield,

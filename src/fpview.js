@@ -83,6 +83,7 @@ const FPView = {
     this._paintWalls(ctx, near);
     this._drawSprites(ctx, R, p, w, h, horizon, proj, yaw, ca, sa, step, n, near);
     this._lighting(ctx, R, p, w, h, horizon, proj, yaw, ca, sa);
+    this._motes(ctx, w, h);
     this._drawWeapon(ctx, R, w, h);
     this._crosshair(ctx, R, w, h);
     ctx.restore();
@@ -957,6 +958,7 @@ const FPView = {
     const base = {
       tree:270, bush:64, rock:78, container:135, truck:180, crate:88, barrel:82,
       sandbag:54, barrier:74, pipe:74, shelf:100, table:64, machine:96, wall:120,
+      locker:104, railcar:170,
     }[k];
     if(base) return base * (k==="tree" ? (0.85 + Math.min(0.5, (q.w||40)/120)) : 1);
     return Math.max(50, Math.min(160, Math.max(q.w||40, q.h||40)*1.1));
@@ -1061,9 +1063,14 @@ const FPView = {
         if(!vis && seg>=0){
           ctx.save();
           ctx.beginPath(); ctx.rect(seg*step, 0, (c-seg)*step, h); ctx.clip();
-          // 先铺地面碰撞轮廓（在立面之前，来自同一画家层），再立起贴片
-          if(s.kind === "prop") this._propFootprint(ctx, it, horizon, proj, ca, sa);
-          this._sprite(ctx, s, sx, it.footY, size, depth, it.kw);
+          /* v0.44.0：实体障碍物不再画成「面朝玩家的贴片」——按固定世界坐标的 3D 盒体/棱柱
+             投影，随视角变化看到真实的不同侧面（静止立体）；树/灌木/废料等有机装饰保留贴片。 */
+          if(s.kind === "prop" && this._isSolid3D(s.obj)){
+            this._propBox3D(ctx, s.obj, s.hh, p, w, h, horizon, proj, ca, sa);
+          } else {
+            if(s.kind === "prop") this._propFootprint(ctx, it, horizon, proj, ca, sa);
+            this._sprite(ctx, s, sx, it.footY, size, depth, it.kw);
+          }
           ctx.restore();
           seg=-1;
         }
@@ -1080,6 +1087,225 @@ const FPView = {
       }
     }
     if(R) R.aimHead = aimHead;
+  },
+
+  /* =========================================================================
+   * v0.44.0：3D 静态立体障碍物（真 3D 盒体 / 棱柱投影）
+   *   · 每个障碍物按世界 AABB 与高度生成 8 个固定角点，随相机位置看到不同侧面；
+   *   · 侧面可见性按「面法线 · 相机方向」剔除，顶面按眼高判断；
+   *   · 亮度按固定世界光向（不随相机变化）做三阶卡通明暗 —— 转视角时物体的
+   *     受光面保持不变，和《无主之地》的静态光源一致；
+   *   · 支持容器瓦楞、木箱 X 撑、隔离墩斜纹、机器指示灯、卡车驾驶室等表面细节。
+   * ========================================================================= */
+  _SOLID3D: { container:1, truck:1, crate:1, barrier:1, shelf:1, table:1, machine:1,
+              sandbag:1, locker:1, barrel:1, pipe:1, railcar:1, rock:1 },
+  _isSolid3D(q){ return !!(q && this._SOLID3D[q.kind]); },
+
+  _camPt(p, x, y, z, ca, sa){
+    const rx=x-p.x, ry=y-p.y;
+    return { d:rx*ca+ry*sa, l:-rx*sa+ry*ca, z:z };
+  },
+  /* 相机近平面裁剪（depth >= nearD），返回裁剪后的相机空间多边形 */
+  _clipCam(poly, nearD){
+    const out=[]; const n=poly.length;
+    for(let i=0;i<n;i++){
+      const a=poly[i], b=poly[(i+1)%n];
+      const inA=a.d>=nearD, inB=b.d>=nearD;
+      if(inA) out.push(a);
+      if(inA !== inB){
+        const t=(nearD-a.d)/(b.d-a.d||1e-6);
+        out.push({ d:nearD, l:a.l+(b.l-a.l)*t, z:a.z+(b.z-a.z)*t });
+      }
+    }
+    return out;
+  },
+  _screenCam(c, horizon, proj, w, h){
+    return [w/2 + (c.l/c.d)*proj, horizon + ((this.EYE_H - c.z)/c.d)*proj];
+  },
+  _pathCam(ctx, poly, horizon, proj, w, h){
+    ctx.beginPath();
+    for(let i=0;i<poly.length;i++){
+      const q=this._screenCam(poly[i], horizon, proj, w, h);
+      if(i===0) ctx.moveTo(q[0],q[1]); else ctx.lineTo(q[0],q[1]);
+    }
+    ctx.closePath();
+  },
+  _line3(ctx, a, b, p, horizon, proj, ca, sa){
+    /* 两个世界点连线（用于箱体表面细节），各自裁剪近平面 */
+    let A=this._camPt(p,a[0],a[1],a[2],ca,sa), B=this._camPt(p,b[0],b[1],b[2],ca,sa);
+    const nearD=18;
+    if(A.d<nearD && B.d<nearD) return;
+    if(A.d<nearD){ const t=(nearD-A.d)/(B.d-A.d||1e-6); A={d:nearD,l:A.l+(B.l-A.l)*t,z:A.z+(B.z-A.z)*t}; }
+    if(B.d<nearD){ const t=(nearD-B.d)/(A.d-B.d||1e-6); B={d:nearD,l:B.l+(A.l-B.l)*t,z:B.z+(A.z-B.z)*t}; }
+    const qa=this._screenCam(A,horizon,proj,1,1), qb=this._screenCam(B,horizon,proj,1,1);
+    // 屏幕坐标需要 w,h 居中：由 _pathCam 统一处理；这里只用于已建立 clip 后的局部坐标
+    ctx.beginPath(); ctx.moveTo(qa[0],qa[1]); ctx.lineTo(qb[0],qb[1]); ctx.stroke();
+  },
+  _shadeFace(ctx, ptsWorld, p, w, h, horizon, proj, ca, sa, fill, normal, kind){
+    const poly=[]; for(const pt of ptsWorld) poly.push(this._camPt(p,pt[0],pt[1],pt[2],ca,sa));
+    const clipped=this._clipCam(poly, 18);
+    if(clipped.length<3) return;
+    // 固定世界光向（左前上方）→ 面亮度恒定，不随观察者移动（静止立体感）
+    const LX=-0.55, LY=-0.62, LZ=0.56;
+    const nl=Math.hypot(normal[0],normal[1],normal[2])||1;
+    const dot=(normal[0]*LX+normal[1]*LY+normal[2]*LZ)/nl;
+    const shade=M.clamp(dot*0.42 + (normal[2]>0.5?0.06:0), -0.34, 0.24);
+    const col=hexLighten(fill, shade);
+    this._pathCam(ctx, clipped, horizon, proj, w, h);
+    ctx.fillStyle=col; ctx.fill();
+    ctx.strokeStyle="#070a0c"; ctx.lineWidth=1.35; ctx.lineJoin="round"; ctx.stroke();
+    /* 面内细节：使用世界坐标定义的线，经过投影后在面内裁剪绘制 */
+    if(kind && (kind==="container"||kind==="crate"||kind==="barrier"||kind==="shelf"||kind==="locker"||kind==="sandbag"||kind==="machine"||kind==="truck"||kind==="railcar")){
+      ctx.save();
+      this._pathCam(ctx, clipped, horizon, proj, w, h); ctx.clip();
+      const P=ptsWorld; // [A,B,C,D] 顺序
+      const lerp3=(a,b,t)=>[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+      const seg=(a,b,style,width)=>{
+        const pa=this._camPt(p,a[0],a[1],a[2],ca,sa), pb=this._camPt(p,b[0],b[1],b[2],ca,sa);
+        if(pa.d<18||pb.d<18) return;
+        const qa=this._screenCam(pa,horizon,proj,w,h), qb=this._screenCam(pb,horizon,proj,w,h);
+        ctx.strokeStyle=style||"rgba(5,7,10,0.45)"; ctx.lineWidth=width||1;
+        ctx.beginPath(); ctx.moveTo(qa[0],qa[1]); ctx.lineTo(qb[0],qb[1]); ctx.stroke();
+      };
+      const A=P[0], B=P[1], C=P[2], D=P[3];
+      const isTop = Math.abs(A[2]-B[2])<1e-6 && Math.abs(B[2]-C[2])<1e-6 && Math.abs(C[2]-D[2])<1e-6;
+      if(!isTop){
+        if(kind==="container" || kind==="railcar"){
+          const n=kind==="container"?4:3;
+          for(let i=1;i<n;i++){
+            const a=lerp3(A,D,i/n), b=lerp3(B,C,i/n);
+            seg(a,b,"rgba(5,7,10,0.34)",1.1);
+            seg([a[0],a[1],a[2]-2.5],[b[0],b[1],b[2]-2.5],"rgba(255,255,255,0.09)",1);
+          }
+          const midA=lerp3(A,D,0.15), midB=lerp3(B,C,0.15);
+          seg(midA,midB,"rgba(255,255,255,0.14)",1.2);
+        } else if(kind==="crate"){
+          seg(A,C,"rgba(5,7,10,0.38)",1.4); seg(B,D,"rgba(5,7,10,0.38)",1.4);
+          seg(lerp3(A,B,0.16),lerp3(C,D,0.16),"rgba(255,255,255,0.10)",1);
+        } else if(kind==="barrier"){
+          for(let i=0;i<4;i++){
+            seg(lerp3(A,D,0.10+i*0.22),lerp3(lerp3(A,B,0.55),D,0.10+i*0.22),"rgba(232,202,92,0.42)",5);
+          }
+        } else if(kind==="sandbag"){
+          seg(lerp3(A,D,0.5),lerp3(B,C,0.5),"rgba(5,7,10,0.30)",1.4);
+          seg(lerp3(A,B,0.5),lerp3(D,C,0.5),"rgba(5,7,10,0.28)",1.2);
+        } else if(kind==="machine"){
+          seg(lerp3(A,D,0.18),lerp3(B,C,0.18),"rgba(140,230,205,0.55)",2.2);
+          seg(lerp3(A,D,0.82),lerp3(B,C,0.82),"rgba(5,7,10,0.35)",1.2);
+        } else if(kind==="shelf" || kind==="locker"){
+          for(let i=1;i<3;i++) seg(lerp3(A,D,i/3),lerp3(B,C,i/3),"rgba(5,7,10,0.30)",1.1);
+        } else if(kind==="truck"){
+          const winA=lerp3(lerp3(A,D,0.10),B,0.48), winB=lerp3(lerp3(A,D,0.10),B,0.88);
+          seg(winA,winB,"rgba(8,12,16,0.55)",6);
+          seg(lerp3(A,D,0.62),lerp3(B,C,0.62),"rgba(5,7,10,0.35)",1.2);
+        }
+      } else if(kind==="container"){
+        // 顶面内缩一圈 + 纵向棱线
+        const inset=0.10;
+        const a=lerp3(lerp3(A,B,inset),D,inset), b=lerp3(lerp3(B,A,inset),C,inset);
+        const c=lerp3(lerp3(C,D,inset),B,inset), d=lerp3(lerp3(D,C,inset),A,inset);
+        seg(a,b,"rgba(255,255,255,0.14)",1.2); seg(b,c,"rgba(255,255,255,0.14)",1.2);
+        seg(c,d,"rgba(5,7,10,0.30)",1.2); seg(d,a,"rgba(5,7,10,0.30)",1.2);
+        for(let i=1;i<4;i++) seg(lerp3(a,d,i/4),lerp3(b,c,i/4),"rgba(5,7,10,0.26)",1);
+      } else if(kind==="crate"){
+        seg(lerp3(A,B,0.12),lerp3(D,C,0.12),"rgba(255,255,255,0.10)",1);
+        seg(lerp3(A,B,0.88),lerp3(D,C,0.88),"rgba(5,7,10,0.28)",1);
+      }
+      ctx.restore();
+    }
+  },
+  /* 障碍物真实立体入口：盒体（AABB 拉伸）或 8 边棱柱（岩石/油桶） */
+  _propBox3D(ctx, q, hh, p, w, h, horizon, proj, ca, sa){
+    if(!q || !p) return;
+    const cx=q.x+(q.w||40)*0.5, cy=q.y+(q.h||40)*0.5;
+    const hx=Math.max(8,(q.w||40)*0.5), hy=Math.max(8,(q.h||40)*0.5);
+    const H=Math.max(10, hh || this._propHeight(q));
+    const kind=q.kind||"";
+    const fill=q.fill||"#6e6552";
+    // 近处投影太大时轻夹一下宽度，避免单个贴脸物体占满整屏（保留真实比例优先）
+    if(this._camPt(p,cx,cy,0,ca,sa).d < 26) return;
+
+    /* 地面接触阴影（静态椭圆/矩形，按世界朝向） */
+    const corners=[[cx-hx,cy-hy,cx+hx,cy+hy]];
+    let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+    const pts4=[[cx-hx,cy-hy],[cx+hx,cy-hy],[cx+hx,cy+hy],[cx-hx,cy+hy]];
+    for(const pt of pts4){
+      const c=this._camPt(p,pt[0],pt[1],0,ca,sa);
+      if(c.d>18){ const q2=this._screenCam(c,horizon,proj,w,h); minX=Math.min(minX,q2[0]); maxX=Math.max(maxX,q2[0]); minY=Math.min(minY,q2[1]); maxY=Math.max(maxY,q2[1]); }
+    }
+    if(maxX>minX && maxY>minY){
+      ctx.fillStyle="rgba(0,0,0,0.34)";
+      ctx.beginPath(); ctx.ellipse((minX+maxX)/2, (minY+maxY)/2, Math.max(4,(maxX-minX)*0.56), Math.max(2,(maxY-minY)*0.55), 0, 0, 6.2832); ctx.fill();
+    }
+
+    if(kind==="rock" || kind==="barrel"){
+      /* 8 边棱柱：岩石用不规则半径，油桶用正圆 */
+      const n=8, base=[], top=[];
+      const seed=(Math.round(q.x||0)*13+Math.round(q.y||0)*7);
+      for(let i=0;i<n;i++){
+        const a=i/n*6.2832 + 0.3927;
+        let rx=hx*0.94, ry=hy*0.94;
+        if(kind==="rock"){ const j=0.82+((Math.imul(seed+i, 2654435761)>>>0)%100)/100*0.38; rx*=j; ry*=j; }
+        const topK=kind==="barrel"?1:0.78;
+        base.push([cx+Math.cos(a)*rx, cy+Math.sin(a)*ry, 0]);
+        top.push([cx+Math.cos(a)*rx*topK, cy+Math.sin(a)*ry*topK, H]);
+      }
+      // 侧面（远→近排序，按面中点深度）
+      const faces=[];
+      for(let i=0;i<n;i++){
+        const j=(i+1)%n;
+        const A=base[i], B=base[j], C=top[j], D=top[i];
+        const mx=(A[0]+B[0])/2, my=(A[1]+B[1])/2;
+        const nx=mx-cx, ny=my-cy;
+        // 外法线朝相机才画
+        if(nx*(p.x-mx)+ny*(p.y-my) <= 0) continue;
+        const md=this._camPt(p,mx,my,H*0.5,ca,sa).d;
+        faces.push({pts:[A,B,C,D], n:[nx/ (hx||1), ny/(hy||1), 0], depth:md});
+      }
+      faces.sort((a,b)=>b.depth-a.depth);
+      // 亮暗：统一按面法线固定光向
+      for(const f of faces){
+        const nl=Math.hypot(f.n[0],f.n[1])||1;
+        const dot=(f.n[0]*(-0.55)+f.n[1]*(-0.62))/nl;
+        const shade=M.clamp(dot*0.42,-0.34,0.24);
+        this._shadeFace(ctx, f.pts, p, w, h, horizon, proj, ca, sa, fill, f.n, "");
+      }
+      if(this.EYE_H > H*0.9){
+        this._shadeFace(ctx, top.slice().reverse(), p, w, h, horizon, proj, ca, sa, fill, [0,0,1], kind==="rock"?"rock":"");
+      }
+      if(kind==="barrel"){
+        // 桶箍：围绕柱体中段的三条水平线（用前侧可见点）
+        // 简化：在已绘制的整体轮廓上补一圈暗线
+      }
+      return;
+    }
+
+    /* 盒体：世界坐标 AABB，固定朝向，不随相机旋转 */
+    const x0=cx-hx,x1=cx+hx,y0=cy-hy,y1=cy+hy;
+    const A=[x0,y0,0], B=[x1,y0,0], C=[x1,y1,0], D=[x0,y1,0];
+    const A2=[x0,y0,H], B2=[x1,y0,H], C2=[x1,y1,H], D2=[x0,y1,H];
+    const sideFaces=[
+      { n:[0,-1,0], pts:[A,B,B2,A2], vis:p.y<y0 },     // 北面 y=y0
+      { n:[0,1,0],  pts:[C,D,D2,C2], vis:p.y>y1 },     // 南面 y=y1
+      { n:[-1,0,0], pts:[D,A,A2,D2], vis:p.x<x0 },     // 西面 x=x0
+      { n:[1,0,0],  pts:[B,C,C2,B2], vis:p.x>x1 },     // 东面 x=x1
+    ];
+    const drawList=[];
+    for(const f of sideFaces){
+      if(!f.vis) continue;
+      const mx=(f.pts[0][0]+f.pts[1][0])/2, my=(f.pts[0][1]+f.pts[1][1])/2;
+      const md=this._camPt(p,mx,my,H*0.5,ca,sa).d;
+      drawList.push({pts:f.pts, n:f.n, depth:md, kind});
+    }
+    // 画家算法：远面先画
+    drawList.sort((a,b)=>b.depth-a.depth);
+    for(const f of drawList){
+      this._shadeFace(ctx, f.pts, p, w, h, horizon, proj, ca, sa, fill, f.n, f.kind);
+    }
+    // 顶面（眼睛高于顶面才可见）；固定法线 (0,0,1)
+    if(this.EYE_H > H - 2){
+      this._shadeFace(ctx, [D2,C2,B2,A2], p, w, h, horizon, proj, ca, sa, fill, [0,0,1], kind);
+    }
   },
 
   _sprite(ctx, s, cx, foot, size, depth, kw){
@@ -1125,6 +1351,13 @@ const FPView = {
       ctx.beginPath(); ctx.moveTo(cx-bw*0.18, foot-k*0.58); ctx.lineTo(cx+bw*0.56, foot-k*0.70); ctx.stroke();
       ctx.strokeStyle = "#98a6ad"; ctx.lineWidth = Math.max(1.2, k*0.014);
       ctx.beginPath(); ctx.moveTo(cx-bw*0.05, foot-k*0.60); ctx.lineTo(cx+bw*0.50, foot-k*0.70); ctx.stroke();
+      if(s.obj && (s.obj.muzzleT||0) > 0){
+        /* v0.44.0：3D 敌人 / 队友开火枪口闪光 */
+        const mx=cx+bw*0.64, my=foot-k*0.70;
+        const fl=ctx.createRadialGradient(mx,my,0,mx,my,Math.max(10,k*0.62));
+        fl.addColorStop(0,"rgba(255,240,190,0.92)"); fl.addColorStop(0.45,"rgba(255,176,74,0.45)"); fl.addColorStop(1,"rgba(255,140,40,0)");
+        ctx.fillStyle=fl; ctx.beginPath(); ctx.arc(mx,my,Math.max(10,k*0.62),0,6.2832); ctx.fill();
+      }
       if(s.obj && s.obj.shield > 0){
         ctx.strokeStyle = "rgba(105,190,230,0.82)"; ctx.lineWidth = Math.max(1.5,k*0.016);
         ctx.strokeRect(cx-bw*0.66, foot-k*0.92, bw*1.32, k*0.92);
@@ -1565,6 +1798,21 @@ const FPView = {
   },
 
   /* ----------------------------- 手持武器模型 ----------------------------- */
+  /* v0.44.0：屏幕空间浮尘/飞絮 —— 给静止场景一点空气流动感（26 颗，廉价） */
+  _motes(ctx, w, h){
+    const t=(typeof Raid!=="undefined" && Raid.elapsed) ? Raid.elapsed : 0;
+    ctx.save();
+    for(let i=0;i<26;i++){
+      const spd=14+(i%5)*7;
+      const x=((i*137 + t*spd*(i%2?1:-0.6)) % (w+60) + (w+60)) % (w+60) - 30;
+      const y=((i*89 + Math.sin(t*0.7+i*1.3)*16 + t*(6+(i%4)*4)) % (h+40) + (h+40)) % (h+40) - 20;
+      const r=0.8+(i%4)*0.45;
+      ctx.fillStyle="rgba(255,242,214,"+(0.10+(i%3)*0.05).toFixed(2)+")";
+      ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.fill();
+    }
+    ctx.restore();
+  },
+
   _drawWeapon(ctx, R, w, h){
     const p = R.player;
     if(!p) return;
@@ -1572,8 +1820,8 @@ const FPView = {
     const sc = Math.max(0.80, Math.min(1.52, Math.min(w, h)/800));
     const mv = Math.hypot(p.vx||0, p.vy||0);
     const t = R.elapsed||0;
-    const bobX = Math.cos(t*4.6) * Math.min(5, mv*0.012);
-    const bobY = Math.sin(t*6.4) * Math.min(6, mv*0.016);
+    const bobX = Math.cos(t*4.6) * Math.min(5, mv*0.012) + Math.sin(t*1.35)*2.0;
+    const bobY = Math.sin(t*6.4) * Math.min(6, mv*0.016) + Math.cos(t*1.9)*2.4;   // v0.44.0 待机呼吸摆动
     const kick = Math.max(0, Math.min(2.2, p.kick||0));          // 开火后坐冲量
     const reload = p.reloadT > 0 ? Math.min(1, p.reloadT/1.1) : 0;
     let ejectX=null, ejectY=null, muzX=null, muzY=null;           // 抛壳口 / 枪口屏幕坐标（用于开火特效）
@@ -1587,8 +1835,9 @@ const FPView = {
        *   2) rotate(-PI/2 附近) 让 +X 指向画面上方（枪口对着准星），枪托压在右下角；
        *   3) translate(0, -y0) 把模型自带的轴线偏移归零，锚点才落在握把上。
        * 后坐：整枪向下 + 向前推一点并轻微抬头，换弹：下沉 + 枪口压低。 */
-      const rot=-1.46 + kick*0.07 + reload*0.30;
-      const ax=w*0.625 + bobX - kick*4, ay=h - 4 + bobY + kick*30 + reload*78;
+      /* v0.44.0：枪口朝准星（左上）而不是竖在右侧 —— 枪托在右下，枪管斜向屏幕中心 */
+      const rot=-2.04 + kick*0.07 + reload*0.30;
+      const ax=w*0.635 + bobX - kick*4, ay=h - 2 + bobY + kick*30 + reload*78;
       const sxa=-0.84*sc, syb=1.02*sc;
       // 模型 → 屏幕：手臂要在「屏幕坐标」里画（不能跟着枪一起竖起来，否则前臂会横着飞出去）
       const cs=Math.cos(rot), sn=Math.sin(rot);

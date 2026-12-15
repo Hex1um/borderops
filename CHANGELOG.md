@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.37.6 — 2026-12-15
+
+**同步 main v0.44.0：3D 静态立体障碍物、枪口指向准星、新战区加密、动效与音效增强。**
+
+- 同步 `src/fpview.js`（`_propBox3D` 固定朝向盒体/棱柱 + `rot=-2.04` 枪角度 + 浮尘/呼吸/枪口火光）、
+  `src/raid-art.js`（2D 扬尘/抛壳）、`src/world-pack.js` / `src/world-prompt.js`（24 建筑/145 地物/85 箱/68 敌）、
+  `src/util.js`（脚步/抛壳/心跳/环境风声）、`raid-core*` 钩子；toy 账号/云存档/排行榜/合规命名保留。
+- 门禁：check / verify / eslint / e2e 全过；重新打包 `dist/borderops-toy-v0.37.6.zip`。
+
+
 ## v0.37.5 — 2026-12-15
 
 **同步云后端接入：Toy 版默认调用已部署的云端无限战区后端。**
