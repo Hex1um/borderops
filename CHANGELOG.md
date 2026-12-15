@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.37.5 — 2026-12-15
+
+**同步云后端接入：Toy 版默认调用已部署的云端无限战区后端。**
+
+- `src/world-gen.js` 与 main v0.43.1 一致：默认 `https://borderops-backend.app.workbuddy.host` + sharecode；
+  同源/本地环境优先同源，Pollinations 请求体收敛为 `model+messages`；失败自动 fallbackPack。
+- 门禁：check / verify 1334 / eslint 0 / e2e 42；重新打包 `dist/borderops-toy-v0.37.5.zip`。
+
+
+## v0.37.5 — 2026-12-15
+
+**同步云后端接入：Toy 版默认调用已部署的云端无限战区后端。**
+
+- `src/world-gen.js` 与 main v0.43.1 一致：默认 `https://borderops-backend.app.workbuddy.host` + sharecode；
+  同源/本地环境优先同源，Pollinations 请求体收敛为 `model+messages`；失败自动 fallbackPack。
+- 门禁：check / verify 1334 / eslint 0 / e2e 42；重新打包 `dist/borderops-toy-v0.37.5.zip`。
+
+
 ## v0.37.4 — 2026-12-15
 
 **玩法与 main v0.43.0 对齐（无限战区 / 0.38~0.43 全部玩法）+ 保留 toy 独有的 B站登录、云存档与排行榜。**

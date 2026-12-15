@@ -1,6 +1,6 @@
 # 边境行动 BORDER OPS · 中文 Wiki
 
-> 面向玩家的完整说明 + 面向维护者的速查。当前版本 **v0.37.4**（由 `npm run check` 校验，升版必须同步）。
+> 面向玩家的完整说明 + 面向维护者的速查。当前版本 **v0.37.5**（由 `npm run check` 校验，升版必须同步）。
 > 代码与实现细节见 [README.md](README.md)，逐版改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
@@ -516,3 +516,11 @@ python playwright_smoke.py   # 真浏览器冒烟（需先起服务）
 - **掉落 / 撤离点的几个易错口径（v0.31.2 核实）**：`RAID_ROOMS` 103 个房间、`extract:true` **19 个**（不是 20）、`RAID_POI` 8 个核心地点。黑市赌博机 `SHOPS.gamble.weights.singularity=0.0018` 是**权重不是概率**，除以总权重 21.2088 后真实概率 ≈ 1/11783；塔科夫抽奖机的「极品 ≈0.2%」是另一套东西，别混。`RAID_TIER_W` 从 **T5** 起 ×1/4（不是 T3），`RAID_MAT_TIER_W` 从 T4 起，`RAID_PART_TIER_W` 从 T5 起。
 - **经济体检有实测工具（v0.31.2）**：`node tools/econ_probe.cjs --out <path.json>` 在 vm 里加载 34 个模块后**直接调用真实价格 / 撤离费 / 稀有度函数**，输出套利区间、撤离费曲线、10 万次稀有度预算、单趟净利。改 `RAID_*_RATE` / `RAID_BUDGET` / `RAID_FEE_*` 后先跑它，别靠手算：FNV 浮动让买价与卖价在「同一 uid」时同向，套利下限恒为 +14.3%。
 - **冒烟测试是确定性重播（v0.31.2）**：`playwright_smoke.py` 用 `BO_SEED`（默认 `20261107`）把 raid 整局生成固定下来，否则「护盾型单位存在」会因 PMC 22% 带盾概率偶发假失败。改护盾 / 伤害结算时注意两处口径：`hit(30)` 期间 `RNG.chance` 被固定为 false 以屏蔽 15% 爆头；`emitter` 加成 `shieldAbsorbMul=1.08` 时盾损是 `30/1.08≈27.78` 而不是 30。要换种子用 `BO_SEED=<int> python playwright_smoke.py`。
+
+### 云后端（v0.37.5）
+
+默认调用 `https://borderops-backend.app.workbuddy.host/?sharecode=VDNUBCPHHH` 的 `/api/world/*`；失败/限流时自动用本地 `fallbackPack` 并保留本地记忆。
+
+### 云后端（v0.37.5）
+
+默认调用 `https://borderops-backend.app.workbuddy.host/?sharecode=VDNUBCPHHH` 的 `/api/world/*`；失败/限流时自动用本地 `fallbackPack` 并保留本地记忆。

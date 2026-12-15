@@ -52,10 +52,30 @@ const WorldGen = {
     try{ if(game && game.toast) game.toast(msg); }catch(e){ /* 忽略 */ }
   },
 
+  /* v0.43.1：后端已部署到 WorkBuddy 云服务（分享链接需带 sharecode） */
+  BACKEND_URL: "https://borderops-backend.app.workbuddy.host",
+  BACKEND_CODE: "VDNUBCPHHH",
   _apiBase(){
-    try{ if(typeof window !== "undefined" && window.BORDER_WORLD_API) return String(window.BORDER_WORLD_API); }
-    catch(e){ /* 忽略 */ }
-    return "";
+    try{
+      if(typeof window !== "undefined" && window.BORDER_WORLD_API !== undefined)
+        return String(window.BORDER_WORLD_API).replace(/\/$/, "");
+      if(typeof location !== "undefined"){
+        const h = location.hostname || "";
+        if(/(^|\.)workbuddy\.host$/.test(h) || h === "127.0.0.1" || h === "localhost") return "";
+      }
+    }catch(e){ /* 忽略 */ }
+    return this.BACKEND_URL;
+  },
+  _shareCode(){
+    try{
+      if(typeof window !== "undefined" && window.BORDER_WORLD_SHARECODE !== undefined)
+        return String(window.BORDER_WORLD_SHARECODE);
+      if(typeof location !== "undefined" && /[?&]sharecode=/.test(location.search || "")){
+        const m = /[?&]sharecode=([^&]+)/.exec(location.search);
+        if(m) return decodeURIComponent(m[1]);
+      }
+    }catch(e){ /* 忽略 */ }
+    return this.BACKEND_CODE;
   },
 
   async _api(path, opts){
@@ -63,7 +83,11 @@ const WorldGen = {
     const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     const timer = ctrl ? setTimeout(()=>ctrl.abort(), opts.timeout || 22000) : 0;
     try{
-      const res = await fetch(this._apiBase() + path, {
+      const base = this._apiBase();
+      let url = base + path;
+      const code = this._shareCode();
+      if(code) url += (path.indexOf("?") >= 0 ? "&" : "?") + "sharecode=" + encodeURIComponent(code);
+      const res = await fetch(url, {
         method: opts.method || "GET",
         headers: { "Content-Type": "application/json" },
         body: opts.body,
@@ -103,14 +127,13 @@ const WorldGen = {
       history:hist.slice(-10), totals:st.totals || {}, nextHint:last.nextHint || "" };
     const messages = WorldPrompt.buildWorldMessages(ctx);
     const seedNum = WorldPack.hashSeed(prevSeed + "|" + seq + "|" + payload.direction) & 0x7fffffff;
-    const body = { model:"openai-fast", messages, temperature:1.15, top_p:0.95,
-      max_tokens:6000, seed:seedNum, response_format:{ type:"json_object" } };
+    const body = { model:"openai-fast", messages };
     const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     const timer = ctrl ? setTimeout(()=>ctrl.abort(), 9500) : 0;
     let j;
     try{
       const res = await fetch("https://text.pollinations.ai/openai", {
-        method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body),
+        method:"POST", headers:{ "Content-Type":"application/json", "Accept":"application/json" }, body:JSON.stringify(body),
         signal: ctrl ? ctrl.signal : undefined,
       });
       if(!res.ok) throw new Error("pollinations http " + res.status);
