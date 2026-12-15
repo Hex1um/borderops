@@ -123,7 +123,13 @@ Object.assign(Raid, {
     /* v0.36.0：开火音效按枪型分层（手枪 / 冲锋枪 / 步枪 / 霰弹 / 狙击 / 榴弹各有音色），
        并且**敌我都能听到** —— 远处 AI 的枪声是重要情报，以前完全静音。 */
     const sndKind = sh.gun.cat || sh.gun.type;
-    if(sh.isPlayer){ this.spawnGrace=0; SFX.shoot(sndKind, {far:false}); }
+    if(sh.isPlayer){
+      this.spawnGrace=0; SFX.shoot(sndKind, {far:false});
+      /* v0.41.0：开火的后坐震屏按枪型给量 —— 手枪 0.9px、步枪 1.6px、狙击/霰弹 2.6px */
+      const kk=(sh.gun.cat==="sniper"||sh.gun.type==="sniper"||sh.gun.type==="shotgun")?2.6
+              :(sh.gun.cat==="smg"||sh.gun.type==="smg")?1.1:1.6;
+      this.shake=Math.max(this.shake||0, kk);
+    }
     else if(!sh.remote && !sh.ghost && this.player){
       if(M.dist(sh.x,sh.y,this.player.x,this.player.y) < 1500) SFX.shoot(sndKind, {far:true});
     }
@@ -220,6 +226,7 @@ Object.assign(Raid, {
     if(!Number.isFinite(dmg)) return;
     if(dmg<0) dmg=0;
     if(!target.alive) return;
+    if(target.isPlayer){ target.hitN=(target.hitN||0)+1; target.hitDmg=(target.hitDmg||0)+dmg; }   // v0.39.0：死亡回放计数
     /* v0.16.0：破盾无敌期间完全免伤（飘字节流，连发不刷屏） */
     if((target.shieldInvuln||0)>0){
       if(this.elapsed-(target._ivTipT||-99)>0.35){
@@ -424,7 +431,7 @@ Object.assign(Raid, {
       if(target.isPlayer) this._feed("防护", "护甲耐久耗尽，已转为无防护", "", false, "warn");
     }
     const absorbedAll=hadShield && d<=0;
-    d=absorbedAll?0:Math.max(1,Math.round(d));
+    d=absorbedAll?0:Math.max(1,Math.round(d*(target.affixDmgTaken||1)));   // v0.39.0：词条「硬化」
     if(d<=0){
       // 伤害被护盾完全吸收：不扣血、不触发流血，但跳弹连锁仍按原命中结算
       if(elem==="radiation" && !opts.chain && dmg>0) this._chainRadiation(target,dmg,attacker,gun);
@@ -450,6 +457,9 @@ Object.assign(Raid, {
 
     if(target.isPlayer){
       this.hitFlash=Math.min(0.35, this.hitFlash+0.18);
+      /* v0.41.0：受击震屏 —— 伤害越高震得越狠（上限 7px），HUD 不跟着抖 */
+      this.shake=Math.max(this.shake||0, Math.min(7, 1.6+d*0.06));
+      this._hurtDir=attacker ? Math.atan2(attacker.y-target.y, attacker.x-target.x) : null;
       SFX.hurt();
       this._float(target.x, target.y-24, "-"+Math.round(d), "#ff6a6a");
       // 撤离区式流血：被击中有几率开始流血（最多叠 3 层）
@@ -459,6 +469,7 @@ Object.assign(Raid, {
       }
       if(target.hp<=0){
         target.hp=0; target.alive=false;
+        target.deathRecap=this._deathRecap(target, attacker, gun);   // v0.39.0：死亡回放（谁、多远、打了几次）
         this._fail("阵亡", attacker, gun);
       }
     } else {
@@ -469,7 +480,10 @@ Object.assign(Raid, {
         target.investigate={ x:attacker.x, y:attacker.y, t:Math.max((target.investigate&&target.investigate.t)||0, 6.5) };
       }
       this._float(target.x, target.y-24, "-"+Math.round(d), dmgCol);
-      this.spawnHit(target.x, target.y, dmgCol);
+      /* v0.41.0：受击白闪（渲染侧 0.14s 淡出）+ 按弹道方向散火花 —— 打击感全靠这一下 */
+      target._hitT=0.14;
+      this.spawnHit(target.x, target.y, dmgCol,
+        attacker ? Math.atan2(attacker.y-target.y, attacker.x-target.x) : undefined);
       if(target.hp<=0){
         target.hp=0; target.alive=false;
         this._onBotDeath(target, attacker);
@@ -563,6 +577,7 @@ Object.assign(Raid, {
   },
 
   _onBotDeath(victim, killer){
+    this._contractTick(victim.bounty?"boss":(victim.smart?"elite":(victim.cls==="scav"?"scav":null)), 1);   // v0.39.0/0.40.0：契约进度（Boss / 精锐 / Scav）
     if(killer && killer.isPlayer){
       killer.kills++;
       if((killer.shieldPerks||[]).includes("siphon") && killer.maxShield>0){
@@ -590,7 +605,7 @@ Object.assign(Raid, {
       if(!killer.netKiller) SFX.hit();
     } else if(killer){
       this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"徒手", false, "kill");
-      this._dropFromBot(victim, true);
+      this._dropBotAndBroadcast(victim, true);
     } else {
       this._feed("未知", victim.name, "交火", false, "kill");
     }
@@ -613,7 +628,8 @@ Object.assign(Raid, {
     const lostGuns=[];     // 枪没掉出来（走「同等级配件 ×2~3」补偿）
     if(bot.gun){
       const gt=rarIdx(bot.gun)+1;                       // 品质档 → tier
-      if(RNG.chance(pOfTier(gt))){
+      /* v0.42.0：Boss 的枪掉率再乘 RAID_BOSS_GUN_DROP_MUL（0.45），高级枪不再满地爆 */
+      if(RNG.chance(pOfTier(gt) * (bot.bounty ? RAID_BOSS_GUN_DROP_MUL : 1))){
         const g=Object.assign({}, bot.gun);
         g.kind="weapon"; g.uid=mkUid("bg");
         drops.push(g);
@@ -633,7 +649,7 @@ Object.assign(Raid, {
     /* 背包里的备用枪 / 护甲：同样按品阶表，且再折一半（它本来就是没换上手的那把） */
     for(const w of (bot.inv.weapons||[]).slice(0,1)){
       const wt=rarIdx(w)+1;
-      if(!RNG.chance(pOfTier(wt)*0.5)) { lostGuns.push({ tier:wt, ilvl:w.ilvl||8 }); continue; }
+      if(!RNG.chance(pOfTier(wt)*0.5*(bot.bounty ? RAID_BOSS_GUN_DROP_MUL : 1))) { lostGuns.push({ tier:wt, ilvl:w.ilvl||8 }); continue; }
       const g=Object.assign({},w); g.kind="weapon"; g.uid=mkUid("bw"); drops.push(g);
     }
     for(const a of (bot.inv.armors||[]).slice(0,1)){ if(RNG.chance(0.35)) drops.push(a); }
@@ -757,18 +773,9 @@ Object.assign(Raid, {
         this._collect(c.drop, c.x, c.y);
         if(c.cash){ this.creds+=c.cash; this._float(c.x, c.y-46, "+₽"+c.cash, "#8fe07a"); }
       } else if(c.airdrop){
-        /* v0.23.0：空投箱 —— 按 V 级军火箱品质出 3 件 + 一笔现金。
-           品质仍走 raidLuckAt，所以「末段涌潮的空投」比「中段涌潮的空投」更好，
-           这条曲线和时间品质曲线是同一根，不另设参数。 */
-        for(let i=0;i<3;i++){
-          const vit=this._rollVaultLoot(5, c.x, c.y);
-          this._collect(vit, c.x, c.y);
-          if(vit && vit.kind==="weapon") this._giveGunAmmo(vit, c.x, c.y);
-        }
-        const gain=RNG.ri(120,260);
-        this.creds+=gain;
-        this._float(c.x, c.y-46, "空投 +₽"+gain, "#ffd23f");
-        SFX.pickup();
+        /* v0.40.3：品质从「V 级军火箱（保底 T7）」降到「III 级箱（保底 T2）」，
+           价值改由「守卫小队 + AI 争抢」提供，见 raid-legends 的 raidAirdropOpen。 */
+        raidAirdropOpen(this, c);
       } else if(c.locked){
         // 上锁保险箱：按 lockLv 决定件数与品质（等级越高装备越好），并稳定出卢布
         const lv=M.clamp(c.lockLv||1,1,5);
@@ -867,8 +874,9 @@ Object.assign(Raid, {
       best.drops.push(item); if(mark==="spill") best.spill=true; return best;
     }
     const a=RNG.fr(0,6.2832), r=RNG.fr(36,54);
-    pile={ x:M.clamp(bx+Math.cos(a)*r, 40, RAID_MAP_W-40),
-           y:M.clamp(by+Math.sin(a)*r, 40, RAID_MAP_H-40),
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    pile={ x:M.clamp(bx+Math.cos(a)*r, wb.minX+40, wb.maxX-40),
+           y:M.clamp(by+Math.sin(a)*r, wb.minY+40, wb.maxY-40),
            tier:0, ground:true, searched:false, drops:[item], cash:0 };
     if(mark==="spill") pile.spill=true;
     this.grounds.push(pile);
@@ -1006,7 +1014,7 @@ Object.assign(Raid, {
     const ok=this._swapEquip(it);
     if(!ok){ arr.splice(idx,0,it); return false; }
     this._invDirty=false;
-    if(this.player) this._pick(this.player.x, this.player.y-34, "已穿戴 "+it.name, "#8fe07a");
+    if(this.player) this._pick(this.player.x, this.player.y-34, "已穿戴 "+it.name+(arr.length&&arr[arr.length-1]&&arr[arr.length-1]!==it?("，换下 "+arr[arr.length-1].name):""), "#8fe07a");
     SFX.ui();
     return true;
   },
@@ -1276,11 +1284,10 @@ Object.assign(Raid, {
     this.stash.tokens=(this.stash.tokens||0)+tokenTotal;
     /* v0.32.0：撤离成功即清零连败 —— 补偿只给「真的连续失败」的玩家 */
     this.stash.lossStreak=0;
+    this._extractContractTicks();   // v0.39.0/0.40.0：搜刮 / 运货 / 死守三种契约一起结算
     if(!RaidStash.save(this.stash) && this.game && this.game.toast)
       this.game.toast("仓库写入失败：localStorage 可能已满，请清理后重试");
-    /* v0.37.1：撤离成功才上报排行榜（卢布 / GP 币）—— 局内现金已并入 stash.creds，
-       所以这里读的是结算后的仓库总额。失败静默，不影响撤离流程。 */
-    if(typeof ToyRank!=="undefined") ToyRank.submit();
+    if(typeof ToyRank!=="undefined") ToyRank.submit();   // v0.37.1：撤离成功才上报 Toy 排行榜
     this.game.state="raidover";
     UI.raidResult({
       success:true, zone:zone?zone.name:"撤离点", creds:this.creds,
@@ -1325,6 +1332,7 @@ Object.assign(Raid, {
     }
     /* v0.32.0：阵亡 / 超时都算一次失败，累计连败用于下一局的补偿 */
     this.stash.lossStreak=Math.min(20,(this.stash.lossStreak||0)+1);
+    this._recordBuyback(this.carried, recovered);   // v0.39.0：投保但没退回的 → 24h 内可 300% 赎回
     if(!RaidStash.save(this.stash) && this.game && this.game.toast)
       this.game.toast("仓库写入失败：localStorage 可能已满，请清理后重试");
     this.game.state="raidover";
@@ -1335,6 +1343,7 @@ Object.assign(Raid, {
         lootW:this.inv.weapons.filter(w=>!(this.carried.weapons||[]).some(c=>c.uid===w.uid)),
         lootA:this.inv.armors.filter(a=>a!==this.carried.armor),
         lootH:(this.inv.helmets||[]).filter(h=>h!==this.carried.helmet),
+        lootS:(this.inv.shields||[]).filter(s=>s!==this.carried.shield),
         lootP:this.inv.parts||[], lootM:this.inv.materials||[],
       }, kills:this.player.kills, time:this.raidDuration-this.timer,
       insured:this.insured, insuredPaid:this.insuredVal, recovered,
@@ -1363,7 +1372,7 @@ Object.assign(Raid, {
       const killer=RNG.pick(others);
       victim.alive=false;
       this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"交火", false, "kill");
-      this._dropFromBot(victim, true);   // 远处尸体同样留下它的背包
+      this._dropBotAndBroadcast(victim, true);   // 远处尸体同样留下背包 —— 且必须广播
     }
   },
 
@@ -1463,14 +1472,8 @@ Object.assign(Raid, {
       const k=Math.floor(rnd()*pool.length)%pool.length;
       picked.push(pool.splice(k,1)[0]);
     }
-    for(const poi of picked){
-      const x=M.clamp(poi.drop[0]+(rnd()-0.5)*120, 80, RAID_MAP_W-80);
-      const y=M.clamp(poi.drop[1]+(rnd()-0.5)*120, 80, RAID_MAP_H-80);
-      this.containers.push({ x, y, tier:2, kind:"weapon", airdrop:true,
-        searched:false, drop:null, poi:poi.id });
-      this.airdrops.push({ x, y, name:poi.name, poi:poi.id, life:150 });
-      this._feed("空投", "补给空投落点，"+poi.name+"（"+Math.round(x)+" / "+Math.round(y)+"）", "", false, "info");
-    }
+    /* v0.40.3：落点 + 箱子 + 广播 + 守卫小队统一走 raid-legends 的 raidAirdropSpawn */
+    for(const poi of picked) raidAirdropSpawn(this, poi, rnd);
     if(picked.length) this._toast("补给空投已落地，小地图可见", "#ffd23f");
   },
 
@@ -1500,42 +1503,18 @@ Object.assign(Raid, {
       this.particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.5,maxLife:0.5,color:i%2?"#ffd23f":"#ff7a1f",size:3}); }
     this.blasts.push({x,y,r:R*0.45,life:0.34,maxLife:0.34});
     this._float(x, y-30, "爆炸", "#ffb020");
+    /* v0.41.0：爆炸按距离震屏（玩家 700px 外不震） */
+    const pd=this.player ? M.dist(x,y,this.player.x,this.player.y) : 9999;
+    if(pd<700) this.shake=Math.max(this.shake||0, 8*(1-pd/700));
     SFX.boom();
   },
 
-  /* ----------------------------- 视觉工具 ----------------------------- */
-  spawnHit(x,y,color){
-    for(let i=0;i<6;i++){ const a=Math.random()*6.28, s=Math.random()*120+40;
-      this.particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.3,maxLife:0.3,color,size:2.6}); }
-  },
-  // v0.14.10：冰冻命中的冰晶散射（配合 unit() 里的冰霜环 / 结晶）
-  _freezeBurst(x,y){
-    for(let i=0;i<9;i++){ const a=Math.random()*6.28, s=Math.random()*80+30;
-      this.particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.55,maxLife:0.55,
-        color:i%2?"#bdefff":"#6fd6ff",size:2.4}); }
-  },
-  _float(x,y,text,color){ this.floats.push({x,y,text,color:color||"#fff",life:0.9,maxLife:0.9,vy:-30,size:13}); },
-  /* v0.21.4：3D 拾取提示
-   * 2D 的 _float 是画在**世界坐标系**里的（scene() 内 ctx 已 translate 到相机），
-   * 第一人称渲染器不铺那层世界变换，所以「+ 5.45×39 PS」这类浮动文字在 3D 下完全看不见。
-   * 拾取 / 丢弃 / 治疗这类即时反馈改成额外推一条屏幕空间提示条，由 hud() 在 3D 时绘制。 */
-  _toast(text, color){
-    if(!text) return;
-    if(typeof ViewMode==="undefined" || !ViewMode.is3D()) return;
-    this.toasts=this.toasts||[];
-    this.toasts.push({ text:String(text), color:color||"#dfe7f0", life:3.0, maxLife:3.0 });
-    if(this.toasts.length>6) this.toasts.splice(0, this.toasts.length-6);
-  },
-  /* 双通道：2D 走世界浮动文字，3D 走屏幕提示条（_toast 内部会自己判断维度） */
-  _pick(x,y,text,color){ this._float(x,y,text,color); this._toast(text,color); },
-  _feed(a,v,gun,mine,type){ this.killfeed.unshift({a,v,gun,mine:!!mine,type:type||"kill",t:6}); if(this.killfeed.length>6) this.killfeed.pop(); },
-
-  _screenToWorld(sx,sy,game){
-    const z=game.zoom||1;
-    return { x:this.camera.x+sx/z, y:this.camera.y+sy/z };
-  },
-
-  _updateCamera(game){
+  _updateCamera(game, dt){
+    /* v0.41.0：帧率无关的跟随（旧版每帧固定 lerp 0.2 —— 144Hz 下贴得死紧、
+       30Hz 下拖半拍，同一操作在不同机器上手感不一样）。另加瞬移吸附：
+       重生 / 救援这类几百像素的位置跳变不该让镜头滑一段。 */
+    const dts=Math.max(0.0001, dt||1/60);
+    this.shake=Math.max(0,(this.shake||0)-dts*16);          // v0.41.0：震屏 ~0.4s 内衰减到 0
     const v=game.view, z=game.zoom||1, p=this.player;
     const vw=v.w/z, vh=v.h/z;
     let fx=p.x, fy=p.y;
@@ -1544,11 +1523,16 @@ Object.assign(Raid, {
       if(m){ fx=m.x; fy=m.y; }
     }
     let tx=fx-vw/2, ty=fy-vh/2;
-    tx = RAID_MAP_W<=vw ? (RAID_MAP_W-vw)/2 : M.clamp(tx,0,RAID_MAP_W-vw);
-    ty = RAID_MAP_H<=vh ? (RAID_MAP_H-vh)/2 : M.clamp(ty,0,RAID_MAP_H-vh);
-    this.camera.x=M.lerp(this.camera.x,tx,0.2);
-    this.camera.y=M.lerp(this.camera.y,ty,0.2);
-    // v0.14.11：撤离突袭模式原本只维护 Raid.camera，game.camera 一直停在 (0,0)，
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    const ww=wb.maxX-wb.minX, wh=wb.maxY-wb.minY;
+    tx = ww<=vw ? wb.minX+(ww-vw)/2 : M.clamp(tx,wb.minX,wb.maxX-vw);
+    ty = wh<=vh ? wb.minY+(wh-vh)/2 : M.clamp(ty,wb.minY,wb.maxY-vh);
+    const k=1-Math.pow(1-0.2, Math.min(4, dts*60));
+    const jump=(Math.abs(tx-this.camera.x)>600 || Math.abs(ty-this.camera.y)>600);
+    const kk=jump?1:k;
+    this.camera.x+= (tx-this.camera.x)*kk;
+    this.camera.y+= (ty-this.camera.y)*kk;
+    // v0.14.11：撤离区模式原本只维护 Raid.camera，game.camera 一直停在 (0,0)，
     // 导致 game.worldToScreen() / 任何按屏幕坐标定位的 UI 在 raid 模式下全部算错。
     game.camera.x=this.camera.x; game.camera.y=this.camera.y;
   },
@@ -1579,7 +1563,7 @@ Object.assign(Raid, {
         }
         continue;
       }
-      const gx=px/CS|0, gy=py/CS|0;
+      const gx=(px-(this.navX0||0))/CS|0, gy=(py-(this.navY0||0))/CS|0;
       if(gx<0||gy<0||gx>=cols||gy>=rows) return {x:px,y:py,t};
       const arr=this.losCell[gy*cols+gx];
       if(!arr) continue;
@@ -1609,14 +1593,15 @@ Object.assign(Raid, {
     const len=Math.hypot(dx,dy);
     if(len<1e-6) return maxLen;
     const ux=dx/len, uy=dy/len;
-    let gx=Math.floor(x1/CS), gy=Math.floor(y1/CS);
+    const nx0=this.navX0||0, ny0=this.navY0||0;
+    let gx=Math.floor((x1-nx0)/CS), gy=Math.floor((y1-ny0)/CS);
     if(gx<0||gy<0||gx>=cols||gy>=rows) return maxLen;
     const stepX=ux>0?1:-1, stepY=uy>0?1:-1;
     const adx=Math.abs(ux)<1e-9, ady=Math.abs(uy)<1e-9;
     const tdx=adx?Infinity:CS/Math.abs(ux);
     const tdy=ady?Infinity:CS/Math.abs(uy);
-    let tmx=adx?Infinity:((ux>0?(gx+1)*CS:gx*CS)-x1)/ux;
-    let tmy=ady?Infinity:((uy>0?(gy+1)*CS:gy*CS)-y1)/uy;
+    let tmx=adx?Infinity:(((ux>0?(gx+1)*CS:gx*CS)+nx0)-x1)/ux;
+    let tmy=ady?Infinity:(((uy>0?(gy+1)*CS:gy*CS)+ny0)-y1)/uy;
     let best=maxLen;
     for(let guard=0; guard<80; guard++){
       const arr=idx[gy*cols+gx];
@@ -1702,7 +1687,7 @@ Object.assign(Raid, {
     this._invRender();
   },
   _invRender(){
-    const el=document.getElementById('inv-layer');
+    this._invHealDupes(); const el=document.getElementById('inv-layer');   // v0.40.1：已穿戴的防具不允许同时出现在背包里
     if(!el || !this.showInv) return;
     const R=this, p=R.player;
     const bodyOld=el.querySelector('.inv-body');
@@ -1717,7 +1702,7 @@ Object.assign(Raid, {
         <div class="ir-main"><div class="ir-name" style="color:${col||"#dfe7f0"}">${esc(name)}</div>
         <div class="ir-meta">${esc(meta||"")}</div></div>
         ${use?`<button class="inv-take" data-use="${use}">使用</button>`:""}
-        ${equip?`<button class="inv-take" data-equip="${equip}">拿在手上</button>`:""}
+        ${equip?`<button class="inv-take" data-equip="${equip}">${{armors:"穿上护甲",helmets:"戴上头盔",shields:"装上护盾"}[String(equip).split(":")[0]]||"拿在手上"}</button>`:""}
         ${stow?`<button class="inv-take" data-stow="${stow}">放回背包</button>`:""}
         ${salvage?`<button class="inv-take" data-salvage="${salvage}">拆解</button>`:""}
         ${drop?`<button class="inv-drop" data-drop="${drop}">✕ 丢弃</button>`:""}
@@ -1735,7 +1720,7 @@ Object.assign(Raid, {
       null, null, null, "secondary");
     /* v0.26.0：三类防具也能「放回背包」，与枪的 stow 按钮一致；名称前缀明确区分穿戴中。 */
     if(p.armorTier) line("[穿戴中] 护甲，"+RAID_ARMORS[p.armorTier].name, ARMOR_TIER_COLOR[p.armorTier]||"#dfe7f0",
-      `T${p.armorTier}，耐久 ${Math.round(p.armor)}/${Math.round(p.maxArmor)}，减伤 ${Math.round(p.dr*100)}%${p.armorTier>=RAID_ARMOR_TYPE_TIER?(p.armor>0?('，硬质插板（HP ×'+elemMult('corrosive','armor').toFixed(2)+'）'):'，已击穿（无防护）'):''}`,
+      `T${p.armorTier}，耐久 ${Math.round(p.armor)}/${Math.round(p.maxArmor)}（${Math.round((p.maxArmor?Math.min(1,p.armor/p.maxArmor):0)*100)}%），减伤 ${Math.round(p.dr*100)}%${p.armorTier>=RAID_ARMOR_TYPE_TIER?(p.armor>0?('，硬质插板（HP ×'+elemMult('corrosive','armor').toFixed(2)+'）'):'，已击穿（无防护）'):''}`,
       null, null, null, "armor");
     if(p.helmetTier) line("[穿戴中] 头盔，"+RAID_HELMETS[p.helmetTier].name, ARMOR_TIER_COLOR[p.helmetTier]||"#dfe7f0",
       `T${p.helmetTier}，耐久 ${Math.round(p.helmetArmor)}/${Math.round(p.maxHelmetArmor)}，躯干减伤 ${Math.round(p.helmetDr*HELMET_BODY_SHARE*100)}% / 爆头 ${Math.round(p.helmetDr*100)}%`,
@@ -1793,12 +1778,12 @@ Object.assign(Raid, {
     for(let i=0;i<R.inv.armors.length;i++){
       const a=R.inv.armors[i]; any=true;
       line("[背包] "+a.name, RAID_RARITY_COLOR[a.rarity|0]||"#dfe7f0",
-        `T${a.tier}，${RAID_RARITY_NAME[a.rarity|0]||""}，耐久 ${a.maxArmor}，${money(a.value)}`, `armors:${i}`, `armors:${i}`);
+        `T${a.tier}，${RAID_RARITY_NAME[a.rarity|0]||""}，耐久 ${Math.round(raidDurOf(a)*100)}%（${a.maxArmor}），${money(a.value)}`, `armors:${i}`, `armors:${i}`);
     }
     for(let i=0;i<R.inv.helmets.length;i++){
       const h=R.inv.helmets[i]; any=true;
       line("[背包] "+h.name, RAID_RARITY_COLOR[h.rarity|0]||"#dfe7f0",
-        `T${h.tier}，${RAID_RARITY_NAME[h.rarity|0]||""}，耐久 ${h.maxArmor}，${money(h.value)}`, `helmets:${i}`, `helmets:${i}`);
+        `T${h.tier}，${RAID_RARITY_NAME[h.rarity|0]||""}，耐久 ${Math.round(raidDurOf(h)*100)}%（${h.maxArmor}），${money(h.value)}`, `helmets:${i}`, `helmets:${i}`);
     }
     for(let i=0;i<(R.inv.shields||[]).length;i++){
       const s=R.inv.shields[i]; any=true;
@@ -1843,7 +1828,7 @@ Object.assign(Raid, {
     el.innerHTML=`<div class="inv-card">
       <div class="inv-head"><b>物品栏</b><span class="inv-sub">${Input.isTouch?"点背包键关闭":"Tab 关闭"}，游戏继续运行</span></div>
       <div class="inv-body">${rows.join("")}</div>
-      <div class="inv-foot">背包枪点「拿在手上」可立即换枪（旧枪自动回背包）；丢弃会把物品放在脚下（发光小包裹），腾出格子后可以再捡回来；阵亡或超时则全部丢失。</div>
+      <div class="inv-foot">背包里的枪点「拿在手上」立即换枪，护甲 / 头盔 / 护盾点「穿上 / 戴上 / 装上」立即装备（换下的旧件自动回背包）；丢弃会把物品放在脚下（发光小包裹），腾出格子后可以再捡回来；阵亡或超时则全部丢失。</div>
     </div>`;
     const nb=el.querySelector('.inv-body');
     if(nb) nb.scrollTop=scroll;
@@ -1993,3 +1978,16 @@ Object.assign(Raid, {
   },
 
 });
+
+/* v0.37.0：Toy 云存档冷启动采纳（放这里避免 raid-data 超 1999 行分片上限） */
+RaidStash.adoptCloud = function(raw){
+  try{
+    const d = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if(!d || typeof d !== "object" || !Array.isArray(d.weapons)) return false;
+    const local = Store.getJSON(RaidStash.KEY, null,
+      v => v && typeof v === "object" && !Array.isArray(v) && Array.isArray(v.weapons)) || {};
+    if((d._ts || 0) <= (local._ts || 0)) return false;
+    Store.setJSON(RaidStash.KEY, d);
+    return true;
+  }catch(e){ return false; }
+};

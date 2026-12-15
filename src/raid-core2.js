@@ -157,6 +157,19 @@ Object.assign(Raid, {
       // 钥匙：黑市卖高阶 III~V，只收 GP 币
       out.keys=[raidMakeKey(3), raidMakeKey(4), raidMakeKey(5)];
       for(const k of out.keys) k.tokenPrice=raidKeyDef(k.lv).token;
+    } else if(kind==="rec"){
+      /* v0.40.0（用户要求）：「回收超市只收指定品类，价格 2~3 倍估价，不再是自由选择」。
+       * 旧版是 1.2× 全品类自由收购 —— 配合局内商店 0.8× 售价，等于一个无上限的搬运循环。
+       * 现在高价只对**收购单上的品类**生效，且每类限量，搬砖因此有上限。 */
+      const pool=RAID_REC_WANTS.slice();
+      const n=2+RNG.ri(0,1);                      // 每局 2~3 个品类
+      out.wants=[];
+      while(out.wants.length<n && pool.length){
+        const w=pool.splice(RNG.ri(0,pool.length-1),1)[0];
+        const mul=Math.round((w.mul[0]+RNG.f()*(w.mul[1]-w.mul[0]))*10)/10;
+        const left=RNG.ri(w.left[0], w.left[1]);
+        out.wants.push({ cat:w.cat, label:w.label, mul, left, total:left });
+      }
     }
     return out;
   },
@@ -228,13 +241,21 @@ Object.assign(Raid, {
   },
 
   _buildNavGrid(){
+    /* v0.43.0：无限战区允许负坐标/动态边界 —— 网格加 navX0/navY0 原点偏移，
+       每次扩展后重建（网格数量级仍很小，重建只花几毫秒）。 */
     const CS=256;
-    const cols=Math.ceil(RAID_MAP_W/CS), rows=Math.ceil(RAID_MAP_H/CS);
-    this.navCS=CS; this.navCols=cols; this.navRows=rows;
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    const pad=CS*2;
+    /* 原点沿用旧的 0 起点（保持测试/旧环境索引习惯）；只有扩展出负坐标时才用负原点 */
+    const ox=wb.minX>=0?0:Math.floor((wb.minX-pad)/CS)*CS;
+    const oy=wb.minY>=0?0:Math.floor((wb.minY-pad)/CS)*CS;
+    const ex=Math.ceil((wb.maxX+pad)/CS)*CS, ey=Math.ceil((wb.maxY+pad)/CS)*CS;
+    const cols=Math.max(1,Math.ceil((ex-ox)/CS)), rows=Math.max(1,Math.ceil((ey-oy)/CS));
+    this.navCS=CS; this.navCols=cols; this.navRows=rows; this.navX0=ox; this.navY0=oy;
     this.navCell=new Array(cols*rows); this.losCell=new Array(cols*rows);
     const put=(arr,w)=>{
-      const x0=Math.max(0,Math.floor(w.x/CS)), x1=Math.min(cols-1,Math.floor((w.x+w.w)/CS));
-      const y0=Math.max(0,Math.floor(w.y/CS)), y1=Math.min(rows-1,Math.floor((w.y+w.h)/CS));
+      const x0=Math.max(0,Math.floor((w.x-ox)/CS)), x1=Math.min(cols-1,Math.floor((w.x+w.w-ox)/CS));
+      const y0=Math.max(0,Math.floor((w.y-oy)/CS)), y1=Math.min(rows-1,Math.floor((w.y+w.h-oy)/CS));
       for(let gy=y0;gy<=y1;gy++) for(let gx=x0;gx<=x1;gx++){
         const i=gy*cols+gx;
         (arr[i]||(arr[i]=[])).push(w);
@@ -249,8 +270,9 @@ Object.assign(Raid, {
   _nearWalls(x,y,r){
     const CS=this.navCS, cols=this.navCols, rows=this.navRows;
     if(!CS) return this.walls;
-    const x0=Math.max(0,Math.floor((x-r)/CS)), x1=Math.min(cols-1,Math.floor((x+r)/CS));
-    const y0=Math.max(0,Math.floor((y-r)/CS)), y1=Math.min(rows-1,Math.floor((y+r)/CS));
+    const nx0=this.navX0||0, ny0=this.navY0||0;
+    const x0=Math.max(0,Math.floor((x-r-nx0)/CS)), x1=Math.min(cols-1,Math.floor((x+r-nx0)/CS));
+    const y0=Math.max(0,Math.floor((y-r-ny0)/CS)), y1=Math.min(rows-1,Math.floor((y+r-ny0)/CS));
     const q=++this._navQ; const out=[];
     for(let gy=y0;gy<=y1;gy++) for(let gx=x0;gx<=x1;gx++){
       const a=this.navCell[gy*cols+gx]; if(!a) continue;
@@ -514,6 +536,7 @@ Object.assign(Raid, {
   /* ----------------------------- 更新 ----------------------------- */
   update(game, dt){
     if(!this.active) return;
+    if(typeof WorldGen!=="undefined") WorldGen.tick(this, dt, game);   // v0.43.0 靠近边界触发扩展
     const act=Input.consume();
     if(act.pause){ this.shopOpen=null; game.pause(); return; }
     if(act.inv){
@@ -542,6 +565,7 @@ Object.assign(Raid, {
       if(this._tickElementStatus(o,dt)) return;
       o.fireCd=Math.max(0,o.fireCd-dt);
       o.muzzleT=Math.max(0,(o.muzzleT||0)-dt);
+      if(o._hitT>0) o._hitT=Math.max(0,o._hitT-dt);   // v0.41.0: hit flash fade
       o.kick=Math.max(0,(o.kick||0)-dt*11);
       if(o.reloadT>0){
         o.reloadT-=dt;
@@ -620,7 +644,7 @@ Object.assign(Raid, {
       }
     }
 
-    this._updateCamera(game);
+    this._updateCamera(game, dt);
 
     // 粒子/飘字
     for(let i=this.tracers.length-1;i>=0;i--){
@@ -1070,7 +1094,7 @@ Object.assign(Raid, {
    * 这种对象退回旧行为：不限次数，避免老存档的盾突然变成「一次性的」。 */
   _shieldQuota(s){
     if(!this._ivUsed) this._ivUsed={};
-    const tier=M.clamp(Math.round((s&&s.tier)||0),0,9);
+    const tier=M.clamp(Math.round((s&&s.tier)||0),0,12);   // v0.38.0：T10~T12 的配额是 2^12，被 9 截断会少给 7/8
     const max=tier>0 ? Math.pow(2,tier) : 0;
     const uid=(s&&s.uid)||"anon";
     const used=this._ivUsed[uid]||0;
@@ -1273,8 +1297,9 @@ Object.assign(Raid, {
     // 分轴滑行：先 X 后 Y，贴墙时仍能滑动
     let r=this._resolve(nx, o.y, o.r); nx=r.x;
     r=this._resolve(nx, ny, o.r); nx=r.x; ny=r.y;
-    o.x=M.clamp(nx, o.r, RAID_MAP_W-o.r);
-    o.y=M.clamp(ny, o.r, RAID_MAP_H-o.r);
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    o.x=M.clamp(nx, wb.minX+o.r, wb.maxX-o.r);
+    o.y=M.clamp(ny, wb.minY+o.r, wb.maxY-o.r);
     // 深水阻挡：落深水则沿岸边滑行（仅保留未落深水的单轴位移）
     if(this._waterKind(o.x,o.y)===2){
       if(this._waterKind(px, o.y)!==2) o.x=px;
@@ -1311,62 +1336,13 @@ Object.assign(Raid, {
             RNG.fr(b.y+40, Math.max(b.y+41, b.y+b.h-40))];
   },
 
-  /* v0.29.0：按 dt 归一化的平滑转向。
-     旧写法每帧固定 lerp 系数（0.08~0.26），帧率越高转得越快、掉帧时又突然很慢，
-     观感就是「视角一顿一顿 / 抖动」。这里换算成「每秒等效转向比例」，帧率无关。
-     v0.30.0：再加**角速度上限**（maxTurn, 弧度/秒）与死区 —— 目标位置每帧都在变
-     （走位、切目标、预判点抖动）时，旧版 lerp 会带着手电光锥一起甩；限速后
-     无论目标怎么动，每帧最多转 maxTurn*dt，光锥只会平滑扫过去，不会跳。 */
-  _face(b, targetAngle, perFrameRate, dt, maxTurn){
-    const cur = b.angle||0;
-    const d = M.normAngle(targetAngle - cur);
-    if(Math.abs(d) < 0.006){ b.angle = M.normAngle(cur); return; }   // 死区：微小抖动直接忽略
-    const t = 1 - Math.pow(1 - M.clamp(perFrameRate||0.14, 0.001, 0.99), Math.max(0.0001, dt*60));
-    let step = d * Math.min(1, t);
-    const cap = (maxTurn||6.0) * Math.max(0.0001, dt);
-    if(Math.abs(step) > cap) step = (step>0?1:-1) * cap;
-    b.angle = M.normAngle(cur + step);
-  },
-
-  /* v0.30.1：AI 感知判定 —— **用视线（_rayWall，灌木不挡）**，不再用手电光路（_rayLight，灌木挡光）。
-   * 手电仍然决定「能看多远 / 多宽」（reach + aiHalf），但一丛灌木不该让 AI 完全看不见 2 米外的人。
-   * 旧实现用 raidBeamLit（_rayLight），玩家站在灌木投下的光锥阴影边缘时，判定逐帧真假翻转：
-   *   _detectT 永远攒不到 react → 永不交战/开火，朝向在实时目标与陈旧 lastSeen 之间来回切 → 抖动。
-   * 近距离（<near）放宽到 360°：贴脸时不该因为目标在侧面就把人当空气。 */
-  _aiAware(b, x, y){
-    if(!b) return false;
-    const reach = (typeof raidAiBeamReach==="function") ? raidAiBeamReach(b) : 560;
-    const dx=x-b.x, dy=y-b.y, d=Math.hypot(dx,dy);
-    if(d>reach || d<1) return false;
-    if(d>110){    // 贴身（110px 内）不看朝向
-      const off = Math.abs(M.normAngle(Math.atan2(dy,dx)-(b.angle||0)));
-      if(off > RAID_LIT.aiHalf) return false;
-    }
-    return this._los(b.x,b.y,x,y);
-  },
-
-  /* v0.30.2：外围「注意锥」—— 只用来**转身对焦**，不用来开火。
-   * 之前的 _aiAware 只认光锥（0.55rad）内的目标，光锥外的人根本进不了候选：
-   *   AI 不会转身去把光锥扫过去，玩家贴着边缘站着就只会反复擦边 → 看起来一直抖。
-   * 这里给一个更宽的锥（近距离几乎全向、远处仍要求目标在手电附近），
-   * 命中后 AI 会朝目标转身；真正开火仍由 _aiAware（窄锥）决定。 */
-  _aiNotice(b, x, y){
-    if(!b) return false;
-    const reach = (typeof raidAiBeamReach==="function") ? raidAiBeamReach(b) : 560;
-    const dx=x-b.x, dy=y-b.y, d=Math.hypot(dx,dy);
-    if(d>reach || d<1) return false;
-    /* 320px 内注意角从 0.55 线性放宽到 1.30（≈74°）；再远就纯看光锥。
-       这样「贴脸侧后方」能被察觉，远处黑暗里的目标仍然藏得住。 */
-    const extra = M.clamp((320-d)/320, 0, 1) * 0.75;
-    const half = RAID_LIT.aiHalf + extra;
-    if(Math.abs(M.normAngle(Math.atan2(dy,dx)-(b.angle||0))) > half) return false;
-    return this._los(b.x,b.y,x,y);
-  },
-
   _botsUpdate(dt, game){
     // 联机非房主：AI 完全由房主模拟，这里只渲染影子
     if(this.online && typeof Net!=="undefined" && !Net.isHost) return;
     if(this.spawnGrace>0) this.spawnGrace=Math.max(0,this.spawnGrace-dt);   // 整帧只递减一次
+    /* v0.41.0：本帧位置快照统一在这里做一次（engage 的弹道预判要用上一帧坐标）。
+       旧版在每个 AI 的 engage 分支里写 tgt._px，多个 AI 共用同一目标时只有第一个算得出速度。 */
+    raidAiSnapshot(this);
     let p=this.player;
     for(const b of this.ops){
       if(b.isPlayer||b.remote||b.ghost||!b.alive) continue;
@@ -1378,39 +1354,18 @@ Object.assign(Raid, {
         const at=(RAID_ARCH.broodmother.callAt||0.6);
         if(b.hp < b.maxHP*at){ b._called=true; this._callReinforce(b); }
       }
-      // 联机房主：AI 会在「自己 + 所有远端玩家」里挑最近的可见目标
-      // AI 之间也会交火 —— 把「其他敌对 AI」也纳入候选目标（同小队不互打、流浪 Scav 之间友好）
-      // v0.21.9：基线不再预设玩家原始距离 —— 否则被墙挡住的近处玩家会屏蔽更远但可见的敌对目标
-      let tgt=null, d=Infinity;
-      const _consider=(o)=>{
-        if(o===b || !o.alive || o.ghost) return;
-        let enemy;
-        if(o.isPlayer || o.remote) enemy=true;                              // 玩家永远是敌人
-        else if(b.bounty || o.bounty) enemy=true;                           // Boss 敌对所有
-        else if(b.cls==="scav" && o.cls==="scav") enemy=false;             // 流浪 Scav 之间友好
-        else if(o.squadId && o.squadId===b.squadId && b.squadId) enemy=false; // 同小队不互打
-        else enemy=true;
-        if(!enemy) return;
-        const dd=M.dist(b.x,b.y,o.x,o.y);
-        // 视距按 Scav / PMC / Boss 分级；玩家在近身范围内仍强行抢目标
-        const sight = sense.sight;
-        /* v0.26.0：AI 只在**自己手电**照到的地方能发现目标；受击 3 秒内例外，
-           且例外目标自带最高优先级（打我的人优先）。_los 依旧保留，光和子弹都不穿墙。 */
-        const locked = raidHitLocked(b,o);
-        /* v0.30.2：候选筛选用「注意锥」（比光锥宽），这样光锥外的目标也能被 AI 发现并转身对焦 */
-        if(!locked && !this._aiNotice(b,o.x,o.y)) return;
-        const pri = locked ? -4000
-                  : (o.isPlayer||o.remote) ? (dd<720 ? -2000 : 0) : 0;
-        /* v0.30.0：目标黏性 —— 当前目标只要还活着且可见，就给它 -140 的「续锁」优惠，
-           除非另一个候选比它近 140px 以上才换人。否则两个距离相近的敌人会让 AI
-           每帧在目标之间来回切，手电光锥跟着左右甩（这就是「手电筒经常跳动」的主因之一）。 */
-        const stick = (o===b._tgt && o.alive) ? -140 : 0;
-        if((dd+pri+stick)<d && dd<sight && this._los(b.x,b.y,o.x,o.y)){ d=dd; tgt=o; }
-      };
-      _consider(p);
-      if(this.online){ for(const o of this.ops){ if(o.isPlayer||o.remote) _consider(o); } }
-      for(const o of this.ops){ if(!o.isPlayer && !o.remote) _consider(o); }
-      if(!tgt || !tgt.alive) tgt=p;
+      /* v0.39.0（词条「召唤者」）：半血叫一次增援，复用 broodmother 的同一条链路 */
+      if(b.affixSummon && !b._called && b.hp < b.maxHP*0.5){ b._called=true; this._callReinforce(b); }
+      /* v0.39.0（医疗兵）：不处理掉就一直给前排回血 —— 这条就是它的全部威胁 */
+      if(b.arch==="medic") this._medicTick(b, dt, game);
+      /* v0.41.0：目标选举外移到 raid-ai.js 的 raidAiPickTarget —— 黏性续锁 + 受击锁定。
+       * 旧实现在这里逐帧重排候选，并且把「加权分数」赋给了 d 当距离用：
+       * 玩家 720px 内有 -2000 的优先级，d 会被写成负数，于是后面 d<sense.sight 恒成立，
+       * 5000px 外的目标也算「在视距内」（真机上表现为 AI 隔半张地图朝你转身）。
+       * 现在 d 是真实的欧氏距离。 */
+      const pick = raidAiPickTarget(this, b, sense);
+      let tgt = pick.tgt;
+      const d = M.dist(b.x, b.y, tgt.x, tgt.y);
       b._tgt = tgt;
       /* 索敌分级：Scav 视距短、反应慢、忘得快；PMC 更警觉；Boss 几乎即时锁定。
        * _detectT 累积「持续看见」的时间，视线中断会快速衰减；已警觉的 AI 重新发现目标时不再重复反应延迟。 */
@@ -1520,14 +1475,14 @@ Object.assign(Raid, {
           if(lm>lmax){ lx=lx/lm*lmax; ly=ly/lm*lmax; }
           aimX += lx; aimY += ly;
         } else { b._tvx=0; b._tvy=0; }
-        tgt._px=tgt.x; tgt._py=tgt.y;
-        this._face(b, M.angle(b.x,b.y,aimX,aimY), b.smart?0.26:0.19, dt, b.smart?7.5:6.0);
-        /* v0.30.1：贴边吸附 —— 残差 <0.10rad 时直接对齐真实目标角，
-           杜绝「在光锥边缘来回抖动」的驻留状态（玩家永远停在正中）。 */
+        /* v0.30.1 / v0.41.0：贴边吸附改成「换瞄准点」而不是「再转一次」。
+           残差 <0.10rad 时把预判点换成真实目标位置，让下面唯一那次 _face 精确对齐 ——
+           旧版在同一帧调第二次 _face，两次角速度叠加，等效上限翻倍（实测 11.5 rad/s）。 */
         if(canSee){
           const realAng=M.angle(b.x,b.y,tgt.x,tgt.y);
-          if(Math.abs(M.normAngle(realAng-b.angle)) < 0.10) b.angle=M.normAngle(realAng);
+          if(Math.abs(M.normAngle(realAng-b.angle)) < 0.10){ aimX=tgt.x; aimY=tgt.y; }
         }
+        this._face(b, M.angle(b.x,b.y,aimX,aimY), b.smart?0.26:0.19, dt, b.smart?7.5:6.0);
         const ad=M.dist(b.x,b.y,aimX,aimY);           // 用「所知位置」算距离，丢失视线时不用实时坐标
         let mx=0,my=0;
         // 压得更狠（170 才开始保持距离，60 以内才后退）
@@ -1539,6 +1494,9 @@ Object.assign(Raid, {
           const arc=(b._arcSide||(b._arcSide=RNG.chance(0.5)?1:-1))*0.62;
           mx+=-Math.sin(b.angle)*arc; my+=Math.cos(b.angle)*arc;
         }
+        /* v0.39.0：狙击手不贴脸 —— 保持在 520~760 的「点名距离」，进了这个带就原地架枪。
+           远了前进、近了后撤，和步枪兵（170/60）完全是两套站位。 */
+        if(b.arch==="sniper"){ const k=ad>760?1:(ad<520?-1:0); mx=Math.cos(b.angle)*k; my=Math.sin(b.angle)*k; }
         // 换弹时不再「端着空枪往前冲」——拉开距离等装填完
         if(b.reloadT>0 && ad<620){ mx=-Math.cos(b.angle); my=-Math.sin(b.angle); b.state="reload"; }
         // 交战时左右游走，不再站桩对射（玩家更难被「固定靶」式预瞄）
@@ -1565,10 +1523,11 @@ Object.assign(Raid, {
           this._moveOp(b, Math.cos(a2)*b.speed*dt, Math.sin(a2)*b.speed*dt);
         } else if(mx||my){ b._fleeT=0; b._fleeA=undefined; }
         // v0.29.0：开火只认严格视野 —— 迟滞期间可以继续朝向 / 追击，但绝不隔墙开枪
-        if(canSee && b.fireCd<=0 && b.reloadT<=0){
+        if(b.arch==="sniper"){ this._sniperTick(b, tgt, canSee, dt, game); }
+        else if(canSee && b.fireCd<=0 && b.reloadT<=0){
           if(b.gun.ammoMag>0){
             // 枪法更准、开火间隔更短（jitter 0.026→0.018 / 0.072→0.050，CD 0.04→0.02 / 0.14→0.085）
-            const jitter = b.smart ? 0.008 : (b.cls==="scav" ? 0.050 : 0.018);
+            const jitter = (b.smart ? 0.008 : (b.cls==="scav" ? 0.050 : 0.018)) * (b.affixJitter||1);   // v0.39.0：词条「神射」
             const cd = b.smart ? 0 : (b.cls==="scav" ? 0.085 : 0.02);
             this._fire(b, b.angle+M.normAngle(Math.random()-0.5)*jitter, game);
             // 修复：额外射击间隔必须放在 _fire 之后 —— _fire 开头会因 fireCd>0 直接 return，
@@ -1689,12 +1648,15 @@ Object.assign(Raid, {
         const huntP = sense.hunt;
         const hunts = b.gun && tgt.alive && RNG.chance(huntP);
         /* v0.27.0：驻守队员在本 POI 内换点，游荡者仍走全图巡逻点 */
-        const homePt = b.homePoi ? this._poiPatrolPoint(b.homePoi) : null;
+        /* v0.40.3：空投守卫的巡逻锚点就是空投本身（±80px），不会追着玩家跑出视野 */
+        const homePt = b.guardAt ? [b.guardAt.x+RNG.fr(-80,80), b.guardAt.y+RNG.fr(-80,80)]
+                      : (b.homePoi ? this._poiPatrolPoint(b.homePoi) : null);
         const pt = hunts
           ? [tgt.x+RNG.fr(-560,560), tgt.y+RNG.fr(-560,560)]
           : (homePt || RNG.pick((this.patrolPts&&this.patrolPts.length)?this.patrolPts:RAID_PATROL));
-        b.roamPt={x:M.clamp(pt[0]+RNG.fr(-40,40),60,RAID_MAP_W-60),
-                  y:M.clamp(pt[1]+RNG.fr(-40,40),60,RAID_MAP_H-60)};
+        const _wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+        b.roamPt={x:M.clamp(pt[0]+RNG.fr(-40,40),_wb.minX+60,_wb.maxX-60),
+                  y:M.clamp(pt[1]+RNG.fr(-40,40),_wb.minY+60,_wb.maxY-60)};
         b.roamT=RNG.fr(3,7);   // 巡逻换点更勤
       }
       if(b.roamPt){
@@ -1813,6 +1775,8 @@ Object.assign(Raid, {
         else if(c.kind==="armor") eff*=0.55;
         else if(c.drops && c.drops.some(d=>d && d.kind==="weapon")) eff*=0.20;
       } else if(b.smart && (c.kind==="weapon"||c.kind==="armor")) eff*=0.55;
+      /* v0.40.3：空投是全场最优搜刮目标 —— 但**守卫不抢自己守的那箱**（否则玩家到场永远是空箱） */
+      if(c.airdrop) eff = (b.guardAt && M.dist2(b.guardAt.x,b.guardAt.y,c.x,c.y)<400*400) ? Infinity : eff*0.30;
       return eff;
     };
     // 三档退让：① 半径内视线可达 ② 半径内任意 ③ 全图任意
@@ -1836,7 +1800,12 @@ Object.assign(Raid, {
   _botLoot(b, c, luck){
     luck=luck||0;
     let got=null;
-    if(c.kind==="weapon"){
+    if(c.airdrop){
+      /* v0.40.3：AI 抢空投要真拿到东西 —— 旧版走普通武器箱分支（25% 出枪），
+         「AI 也会抢空投」等于只是换了个箱子外观。这里按比玩家低一档的箱级产出。 */
+      got=this._rollVaultLoot(RAID_AIRDROP_VAULT_LV-1);
+      b.creds+=RNG.ri(60,120);
+    } else if(c.kind==="weapon"){
       // 空手的 AI 翻武器箱更容易翻到枪（否则永远在找枪的路上）
       const pGun = b.gun ? 0.25 : 0.72;
       // Scav 翻到的仍是低阶枪，不会因为摸到武器箱就掏出高品级步枪。
@@ -1952,24 +1921,17 @@ Object.assign(Raid, {
   }
 });
 
-/* 以下三个函数 v0.37.0 从 raid-data.js 迁入（数据分片已到 2000 行上限）：
-   掉率定档表 + 撤离费曲线，纯函数、不碰 RNG。 */
-/* v0.36.1（用户定档）：敌人身上的装备掉落概率按品阶（tier 1~12）取。
- *   T5 = 10%，之后**每高一档 ×0.5**；往前反推同样 ×2（T4 20%、T3 40%、T2 80%、T1 封顶 100%）。
- *   这样「T5 装备」成为分水岭：低档尸体照旧能翻到东西，高档只留极小概率，
- *   主要靠箱子 / 黑市 / 部件补偿。枪按品质档（1~12）、护甲 / 头盔按 tier 共用这一张表。
- *   纯函数、不碰 RNG —— 联机两端与 verify 复算结果一致。 */
-const RAID_GEAR_DROP_ANCHOR = 5;     // 锚点档位
-const RAID_GEAR_DROP_P      = 0.10;  // 锚点档掉率
-function raidGearDropChance(tier){
-  const t=M.clamp(Math.round(Number(tier)||1), 1, 12);
-  return M.clamp(RAID_GEAR_DROP_P * Math.pow(2, RAID_GEAR_DROP_ANCHOR - t), 0.004, 1);
-}
 
-function raidExtractFee(zone, carryVal){
-  if(!zone || !zone.cost) return 0;
-  const v=Math.max(0, carryVal||0);
-  const base = zone.cost*0.28 + v*(zone.feeRate||0.018)*RAID_FEE_GEAR_K;
-  return Math.round(M.clamp(base*raidExtractFeeMult(v), 60, zone.cost*RAID_FEE_CAP_K)/10)*10;
-}
-
+/* v0.38.0（P1）：AI 互殴 / 背景交火的尸体容器补广播 —— 单独 assign 方便回顾 */
+Object.assign(Raid, {
+  /* v0.38.0（P1）：AI 互殴 / 背景交火的尸体也必须广播 —— 联机按**下标**寻址
+     （R.containers[d.i]），房主多、客户端少，队友搜箱就会拿到别人的战利品。 */
+  _dropBotAndBroadcast(victim, silent){
+    const drops=this._dropFromBot(victim, silent);
+    if(this.online && typeof Net!=="undefined" && Net.isHost && drops && drops.length){
+      try{ Net.sendCorpse(victim.x, victim.y, victim.name, drops.slice(0,6)); }
+      catch(e){ warnOnce("raid:sendCorpse", e); }
+    }
+    return drops;
+  },
+});

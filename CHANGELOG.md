@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.37.4 — 2026-12-15
+
+**玩法与 main v0.43.0 对齐（无限战区 / 0.38~0.43 全部玩法）+ 保留 toy 独有的 B站登录、云存档与排行榜。**
+
+- 从 main v0.43.0 同步全部玩法源码（含 v0.38~0.42 的修复与契约/空投/精英/美术，以及 v0.43 无限战区、
+  Pollinations 提示词/数据包/服务端链路、类无主之地 3D 持枪），按 toy 合规命名表统一替换商标与真实型号
+  （厂商名/枪型/具名装备/型号池全部使用原创编号；RAID 武器池使用 toy 原始型号表）。
+- 保留 toy 独有：`src/toy-sdk.js`（官方 getUserProfile / get-saveCloudStorage / 1~5 榜位）、
+  `src/toy-rank.js`、`src/toy-account.js`、`src/net-p2p.js` 云房间登记、`src/main.js` 启动拉取云存档、
+  `raid-data.js` 写盘镜像云存档、`raid-core3.js` `.adoptCloud()` 与撤离成功上报排行榜。
+- 门禁：`verify` **1334 passed / 0 failed**（含第 67 组 8 条 toy 专属 + 合规扫描）、`eslint` 0 error。
+- 打包：`node tools/build_toy.cjs` → `dist/borderops-toy-v0.37.4.zip`。
+
+
 ## v0.37.3 — 2026-12-12
 
 **修复 v0.37.2 的入口不可见：游戏 iframe 没有 `__TOY_META__`，导致账号/云存档按钮和官方 SDK 都没启动。**

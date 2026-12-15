@@ -22,6 +22,8 @@ const os   = require('os');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const Sanitize = require('./src/sanitize.js');   // v0.22.0：与 P2P 客户端 / verify 共用的净化内核
+const WorldPack = require('./src/world-pack.js');     // v0.43.0：无限战区数据校验 / 备用生成
+const WorldPrompt = require('./src/world-prompt.js'); // v0.43.0：Pollinations 系统提示词
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 3000);
@@ -462,6 +464,145 @@ function serveStatic(req, res, rawUrl){
   });
 }
 
+/* --------------------- v0.43.0 无限战区（Pollinations） ---------------------
+ * 每次生成结果都落盘为 world-state.json：
+ *   · history 保存最近 60 片区域的摘要（名称/主题/线索/统计/种子）
+ *   · 每次 seed = sha256(上一片 seed + 本次内容摘要 + 序号 + 方向) → 后续必然受前次影响
+ *   · 服务端调用 Pollinations（密钥只留在服务端；无 Key 走免费 legacy 端点）
+ *   · 限流 / 断网 / 解析失败 → fallbackPack 保底（仍然落盘），游戏不会卡死
+ * 静态 GitHub Pages 没有这个服务时，客户端走直连 + localStorage 降级。 */
+const WORLD_FILE = process.env.WORLD_STATE_FILE || path.join(ROOT, 'world-state.json');
+const WORLD_HISTORY_MAX = 60;
+let WORLD_STATE = null;
+let WORLD_CHAIN = Promise.resolve();
+
+function worldEmptyState(){
+  const boot = crypto.createHash('sha256').update('borderops-world-genesis-' + (ROOT || '')).digest('hex').slice(0, 24);
+  return { seed: boot, seq: 0, updated: 0, totals: { expansions:0, enemies:0, containers:0, props:0, buildings:0, landmarks:0, errors:0 }, history: [] };
+}
+function worldSanitizeState(j){
+  const st = worldEmptyState();
+  if(!j || typeof j !== 'object') return st;
+  if(typeof j.seed === 'string' && j.seed.length <= 64) st.seed = j.seed;
+  st.seq = Math.max(0, Math.min(1e9, Number(j.seq) || 0));
+  st.updated = Number(j.updated) || 0;
+  const t = (j.totals && typeof j.totals === 'object') ? j.totals : {};
+  for(const k of Object.keys(st.totals)) st.totals[k] = Math.max(0, Math.min(1e9, Number(t[k]) || 0));
+  if(Array.isArray(j.history)){
+    st.history = j.history.slice(-WORLD_HISTORY_MAX).filter(h => h && typeof h === 'object').map(h => ({
+      seq: Math.max(0, Number(h.seq) || 0), at: Number(h.at) || 0,
+      direction: ['north','south','east','west'].indexOf(h.direction) >= 0 ? h.direction : 'north',
+      name: String(h.name || '').slice(0, 32), theme: String(h.theme || '').slice(0, 20),
+      summary: String(h.summary || '').slice(0, 120), lore: String(h.lore || '').slice(0, 240),
+      nextHint: String(h.nextHint || '').slice(0, 80),
+      landmarks: Array.isArray(h.landmarks) ? h.landmarks.slice(0, 10).map(x => String(x || '').slice(0, 24)) : [],
+      counts: (h.counts && typeof h.counts === 'object') ? h.counts : {},
+      source: String(h.source || '').slice(0, 24), seed: String(h.seed || '').slice(0, 64),
+      digest: String(h.digest || '').slice(0, 64),
+    }));
+  }
+  return st;
+}
+function worldLoad(){
+  if(WORLD_STATE) return WORLD_STATE;
+  try{
+    const raw = fs.readFileSync(WORLD_FILE, 'utf8');
+    WORLD_STATE = worldSanitizeState(JSON.parse(raw));
+  }catch(e){ WORLD_STATE = worldEmptyState(); }
+  return WORLD_STATE;
+}
+function worldSave(st){
+  WORLD_STATE = st;
+  try{
+    const tmp = WORLD_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(st), 'utf8');
+    fs.renameSync(tmp, WORLD_FILE);
+  }catch(e){ console.error('[world] save failed:', e && e.message || e); }
+}
+function worldPublic(st){
+  const o = st || worldLoad();
+  return { seed:o.seed, seq:o.seq, updated:o.updated, totals:Object.assign({}, o.totals),
+    history:o.history.slice(-12) };
+}
+
+function parseModelJson(txt){
+  if(txt && typeof txt === 'object') return txt;
+  let s = String(txt == null ? '' : txt).trim();
+  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try{ return JSON.parse(s); }catch(e){}
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if(a >= 0 && b > a){
+    try{ return JSON.parse(s.slice(a, b + 1)); }catch(e){}
+  }
+  throw new Error('model did not return valid JSON');
+}
+
+async function worldCallPollinations(messages, seed, timeoutMs){
+  if(process.env.WORLD_GEN_MOCK === '1' || process.env.POLLINATIONS_MOCK === '1')
+    throw new Error('mock mode');
+  const key = String(process.env.POLLINATIONS_API_KEY || '').trim();
+  const url = process.env.POLLINATIONS_URL || (key ? 'https://gen.pollinations.ai/v1/chat/completions' : 'https://text.pollinations.ai/openai');
+  const model = process.env.POLLINATIONS_MODEL || (key ? 'openai' : 'openai-fast');
+  const body = { model, messages, temperature:1.15, top_p:0.95, max_tokens:6000,
+    seed:(seed >>> 0) & 0x7fffffff, response_format:{ type:'json_object' } };
+  const headers = { 'Content-Type':'application/json' };
+  if(key) headers['Authorization'] = 'Bearer ' + key;
+  const res = await fetch(url, { method:'POST', headers, body:JSON.stringify(body),
+    signal: AbortSignal.timeout(Math.max(2000, Number(timeoutMs) || 10000)) });
+  if(!res.ok) throw new Error('pollinations http ' + res.status);
+  const j = await res.json();
+  const txt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content)
+    || (j && j.choices && j.choices[0] && j.choices[0].text) || j;
+  return parseModelJson(txt);
+}
+
+function worldQueue(fn){
+  const p = WORLD_CHAIN.then(fn, fn);
+  WORLD_CHAIN = p.catch(() => {});
+  return p;
+}
+
+/* 核心：一次生成 + 落盘。返回 {source, pack, state, error?} */
+function worldExpandCore(body, ip){
+  return worldQueue(async ()=>{
+    const st = worldLoad();
+    const direction = ['north','south','east','west'].indexOf(body && body.direction) >= 0 ? body.direction : 'north';
+    const sessionId = String((body && body.sessionId) || 'anon').slice(0, 80);
+    const seq = (st.seq || 0) + 1;
+    const prevSeed = st.seed || 'genesis';
+    const last = st.history && st.history.length ? st.history[st.history.length - 1] : {};
+    const ctx = { seed: prevSeed, seq, direction, sessionId,
+      history: (st.history || []).slice(-10), totals: Object.assign({}, st.totals),
+      nextHint: last.nextHint || '', area: body && body.area };
+    const messages = WorldPrompt.buildWorldMessages(ctx);
+    const genSeed = WorldPack.hashSeed(prevSeed + '|' + seq + '|' + direction + '|' + sessionId);
+    let pack = null, source = '', errMsg = '';
+    try{
+      const raw = await worldCallPollinations(messages, genSeed, process.env.POLLINATIONS_TIMEOUT_MS);
+      const cand = WorldPack.normalizePack(raw);
+      if(cand && WorldPack.isRich(cand)){ pack = cand; source = 'pollinations'; }
+      else { errMsg = '模型输出内容过少或不合法'; }
+    }catch(e){ errMsg = String(e && e.message || e).slice(0, 160); }
+    if(!pack){
+      pack = WorldPack.fallbackPack(ctx);
+      source = (process.env.WORLD_GEN_MOCK === '1' || process.env.POLLINATIONS_MOCK === '1') ? 'mock' : 'fallback';
+      st.totals.errors = (st.totals.errors || 0) + 1;
+    }
+    const digest = crypto.createHash('sha256').update(JSON.stringify(pack)).digest('hex').slice(0, 24);
+    const nextSeed = crypto.createHash('sha256').update(prevSeed + '|' + digest + '|' + seq + '|' + direction).digest('hex').slice(0, 24);
+    const c = WorldPack.counts(pack);
+    st.seed = nextSeed; st.seq = seq; st.updated = now();
+    st.totals.expansions = (st.totals.expansions || 0) + 1;
+    for(const k of ['enemies','containers','props','buildings','landmarks']) st.totals[k] = (st.totals[k] || 0) + (c[k] || 0);
+    const rec = WorldPack.summaryOf(pack, { seq, at:now(), direction, source, seed:nextSeed });
+    rec.digest = digest;
+    st.history.push(rec);
+    if(st.history.length > WORLD_HISTORY_MAX) st.history = st.history.slice(-WORLD_HISTORY_MAX);
+    worldSave(st);
+    return { source, pack, state: worldPublic(st), error: errMsg || undefined };
+  });
+}
+
 /* ----------------------------- 接口 ----------------------------- */
 async function handleApi(req, res, urlPath){
   if(req.method==='OPTIONS'){
@@ -475,6 +616,13 @@ async function handleApi(req, res, urlPath){
     if(!rate(clientIp(req)+':ping',120,60000))
       return json(req,res,{ok:false,msg:'too many requests'},429);
     return json(req,res,{ok:true,t:now(),rooms:ROOMS.size,up:Math.round(process.uptime())});
+  }
+
+  if(urlPath==='/api/world/state' && req.method==='GET'){
+    if(!rate(clientIp(req)+':worldstate',120,60000))
+      return json(req,res,{ok:false,msg:'too many requests'},429);
+    const st = worldLoad();
+    return json(req,res,{ok:true,state:worldPublic(st)});
   }
 
   if(req.method!=='POST')
@@ -492,6 +640,13 @@ async function handleApi(req, res, urlPath){
     if(!rate(ip+':ping',120,60000))
       return json(req,res,{ok:false,msg:'too many requests'},429);
     return json(req,res,{ok:true,t:now(),rooms:ROOMS.size,up:Math.round(process.uptime())});
+  }
+
+  if(urlPath==='/api/world/expand'){
+    if(!rate(clientIp(req)+':worldexpand',10,60000))
+      return json(req,res,{ok:false,msg:'新战区生成过于频繁，请稍后再试'},429);
+    const out = await worldExpandCore(body, clientIp(req));
+    return json(req,res,{ok:true, source:out.source, pack:out.pack, state:out.state, warn:out.error||''});
   }
 
   if(urlPath==='/api/create'){
@@ -665,4 +820,5 @@ if(require.main === module){
 }
 
 // 暴露纯函数供 verify.cjs 做 sanitizeEvent 回归断言
-module.exports = { text, num, sanitizeState, sanitizeAI, sanitizeEvent, CLIENT_EVENT_TYPES };
+module.exports = { text, num, sanitizeState, sanitizeAI, sanitizeEvent, CLIENT_EVENT_TYPES,
+  _world:{ worldLoad, worldSanitizeState, parseModelJson, worldExpandCore, worldCallPollinations, worldPublic } };

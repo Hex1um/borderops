@@ -4,6 +4,10 @@
  * 共享同一全局词法作用域。verify 的 raidSrc 会聚合全部 raid-*.js 做源码断言。
  * ========================================================================= */
 UI.raidSetup=function(){
+  /* v0.40.1（用户反馈「装备似乎无法修复」）：`UI.game` 之前**只有读取、从来没有赋值**，
+     于是仓库里点修理 / 卢布不足这些 `if(UI.game) UI.game.toast(...)` 全部静默 ——
+     点了没反应的根源不是修不了，而是没有任何反馈。这里补上绑定。 */
+  if(typeof game!=="undefined" && game) UI.game=game;
   // 回大厅先结算拍卖行（到期的成交 / 退款 / 流拍退回）
   /* 拍卖结算失败不该挡住进大厅（否则玩家卡在加载页），
      但它涉及钱和物品的退回，必须留痕而不是静默吞掉。 */
@@ -114,12 +118,12 @@ UI.raidSetup=function(){
       </div>` };
     }
     const cap=Math.min(cur.n, RAID_AMMO_CAP);
-    /* v0.32.0（用户反馈「仓库弹药带不进去」）：默认改成**带 3 条（90 发）**。
-       v0.20.1 原本默认 0 发，理由是「弹药要自己负责」，但结果是玩家拖都没拖就空枪进图、
-       以为功能坏了。现在默认够打一两轮遭遇战，不够打完一局 —— 仍然要自己负责搜刮。
+    /* v0.41.0（用户要求）：**默认一發都不带**，全部靠玩家自己拖。
+       v0.32.0 曾默认带 90 发（理由是「拖都没拖就空枪进图，以为功能坏了」），
+       但那等于免费送一场遭遇战的弹药，跟「弹药要自己负责」的搜刮经济冲突。
+       现在默认 0，并在页脚常驻红字提醒「未携带弹药 → 进图枪是空的」，
        玩家拖过滑动条后以他选的数量为准（sel 存在就不覆盖）。 */
-    const n=(sel && sel.id===cur.id) ? Math.max(0, Math.min(sel.n|0, cap))
-                                    : Math.min(cap, RAID_AMMO_STACK*3);
+    const n=(sel && sel.id===cur.id) ? Math.max(0, Math.min(sel.n|0, cap)) : 0;
     UI._raidAmmo[cal]={ id:cur.id, n, cap };
     /* v0.21.3：携带数量改成滑动条（和带入现金一致）—— 0 ~ 该口径库存，步长 30 发。
      * 购买入口全部撤掉，买子弹去军火超市的「子弹」页 / 工坊合成。 */
@@ -175,12 +179,50 @@ UI.raidSetup=function(){
   const feeOf=id=>raidExtractFee(RAID_EXTRACT_RULES[id], gearVal);
   const feeMin=feeOf("extP"), feeMax=feeOf("extJ");
 
+  /* v0.39.0（用户选定）：战地契约 + 阵亡装备限时赎回。
+   * v0.40.0：契约奖励改成写明白的具体物品、完成即刷新、越做越难。
+   * 两者都只读 stash 上的可选字段，旧档没有就是「没有契约 / 没有待赎回」。 */
+  const _now=Date.now();
+  const cDone=(stash.contractDone|0)||0;
+  const cActive=(typeof raidContractActive==="function")?raidContractActive(stash, _now):null;
+  const cOffers=(!cActive && typeof raidContractOffers==="function")?raidContractOffers(_now, cDone):[];
+  const cTier=(typeof raidContractTier==="function")?raidContractTier(cDone):1;
+  const rewardLine=(r)=>r&&r.label?`<b style="color:#ffd23f">${r.label}</b>`:"—";
+  const contractHtml = cActive
+    ? `<div class="raid-item sel" style="cursor:default;">
+         <div class="ri-name" style="color:#8fd0ff">${cActive.name}：${cActive.title}</div>
+         <div class="ri-meta">${cActive.desc}</div>
+         <div class="ri-meta">奖励（${cActive.rt||1}/6 档）：${rewardLine(cActive.reward)}</div>
+         <div class="ri-val" style="color:#8fe07a">进度 ${cActive.progress||0} / ${cActive.need}（第 ${cActive.tier||1} 档）
+           <button class="btn ghost small" data-cx="1" style="margin-left:8px;">放弃</button></div>
+       </div>`
+    : (cOffers.length ? cOffers.map(o=>`<div class="raid-item" style="cursor:default;">
+         <div class="ri-name" style="color:#ffd23f">${o.name}：${o.title}</div>
+         <div class="ri-meta">${o.desc}</div>
+         <div class="ri-meta">奖励（${o.rt}/6 档${o.rt>=5?"，高级":""}）：${rewardLine(o.reward)}</div>
+         <div class="ri-val"><button class="btn ghost small" data-cc="${o.id}">接取（第 ${o.tier} 档）</button></div>
+       </div>`).join('') : `<div class="empty-hint">今天没有可接的契约</div>`);
+
+  const bbList=(typeof raidBuybackList==="function")?raidBuybackList(stash, _now):[];
+  const buybackHtml = bbList.length
+    ? bbList.map((b,i)=>{
+        const it=b.item, left=Math.max(0, Math.ceil((b.at+RAID_CONTRACT_HOURS*3600000-_now)/3600000));
+        const col=it.kind==="shield"?shieldColor(it):(it.kind==="armor"||it.kind==="helmet")?(RAID_RARITY_COLOR[it.rarity|0]||"#dfe7f0"):raidGunColor(it);
+        return `<div class="raid-item" style="cursor:default;">
+          <div class="ri-name" style="color:${col}">${it.name}</div>
+          <div class="ri-meta">阵亡装备，剩余 <b style="color:#ff9a8a">${left} 小时</b></div>
+          <div class="ri-val"><button class="btn ghost small" data-bb="${i}" ${(stash.creds||0)<b.price?'disabled':''}>
+            赎回 ₽${priceText(b.price)}</button></div>
+        </div>`;
+      }).join('')
+    : `<div class="empty-hint">没有待赎回装备（投保后阵亡、且没被退回的那部分会出现在这里，24 小时内可赎）</div>`;
+
   UI._set(`
     <div class="panel raid-setup">
-      <h2 class="title-big" style="font-size:34px;">撤离突袭模式 · 撤离突袭</h2>
-      <div class="subtitle">BORDER OPS · 硬核撤离射击 · 地图「海关流域」· 工业区 + 北境密林 + 中央河谷 + 铁路枢纽 + 西南监狱/小镇/大坝，支持 <b style="color:#7ee08a">2~4 人联机</b></div>
+      <h2 class="title-big" style="font-size:34px;">撤离区模式 · 撤离突袭</h2>
+      <div class="subtitle">ESCAPE FROM BORDEROPS · 硬核撤离射击 · 地图「海关流域」· 工业区 + 北境密林 + 中央河谷 + 铁路枢纽 + 西南监狱/小镇/大坝，支持 <b style="color:#7ee08a">2~4 人联机</b></div>
       <details class="tarkov-intro">
-        <summary>撤离突袭模式 · 玩法说明（点此展开 / 折叠）</summary>
+        <summary>撤离区模式 · 玩法说明（点此展开 / 折叠）</summary>
         <div class="tarkov-intro-body" style="color:var(--muted);max-width:680px;">
           开局与 <b style="color:#e0b84a">30 名 PMC / Scav</b>、<b style="color:#ffd23f">3 名 Boss</b>，以及 8 个核心地点的 <b style="color:#8fe07a">10 名精英</b>同场（共 43 名）。他们和你一样从零起步：各自有<b style="color:#8fe07a">独立背包与卢布</b>，会搜箱、换更好的枪甲；名字带 <b style="color:#ffd23f">★</b> 的 Raider 会优先抢武器箱、残血自行包扎。中弹会<b style="color:#ff8a5a">流血</b>（随身绷带/搜刮补给可止血）。<br>
           ${weaponQualityHidden()
@@ -193,7 +235,7 @@ UI.raidSetup=function(){
           <b>充能延迟</b>= 不受伤害多少秒后开始回盾，<b>充能速度</b>= 每秒回多少；<b>破盾瞬间有一小段无敌</b>，
           之后按延迟重新起盾。护盾由电池组 / 充能模块 / 延时继电器 / 承载框架 4 个配件组成，
           带前后缀与独特加成，可工坊合成、融合升阶、箱子和 Raider 掉落、军火超市购买。<br>
-          <b style="color:#ffb44a">局内商店</b>：全图 <b>9 个摊位</b>（枪械 ×2 / 材料 ×3 / 回收 ×2 / 黑市 ×2），<b style="color:#ffd23f">每局随机刷新位置</b>，散在工业区、北境、河谷、东部铁路与西南监狱/小镇之间，走近按 <b>E</b> 交易（游戏不暂停）。<b>每个摊位各自独立</b>：货架、收购与 GP 币都不互通，同名分店也是自己的库存。回收超市按估值 <b style="color:#62c8ff">120%（±40%）</b> 收你的货，远高于背包直售的 <b style="color:#ff8a5a">${Math.round(RAID_VENDOR_RATE*100)}%</b>；黑市只收 <b style="color:#ffd23f">◈ GP 币</b>，出售高品阶成品枪与高级改装模块。<br>
+          <b style="color:#ffb44a">局内商店</b>：全图 <b>9 个摊位</b>（枪械 ×2 / 材料 ×3 / 回收 ×2 / 黑市 ×2），<b style="color:#ffd23f">每局随机刷新位置</b>，散在工业区、北境、河谷、东部铁路与西南监狱/小镇之间，走近按 <b>E</b> 交易（游戏不暂停）。<b>每个摊位各自独立</b>：货架、收购与 GP 币都不互通，同名分店也是自己的库存。回收超市<b style="color:#62c8ff">只按今日收购单收货</b>（2~3 类，估价 <b style="color:#62c8ff">2~3 倍</b>，每类限量收满即停），远高于背包直售的 <b style="color:#ff8a5a">${Math.round(RAID_VENDOR_RATE*100)}%</b>；黑市只收 <b style="color:#ffd23f">◈ GP 币</b>，出售高品阶成品枪与高级改装模块。<br>
           <b style="color:#ffd23f">保险箱与钥匙</b>：地图里散布着 <b>I~V 级上锁保险箱</b>（箱体带等级锁扣），等级越高里面的枪械 / 护甲 / 改装模块越好。低阶箱遍地都是，<b style="color:#ff8a5a">IV 级每局通常只有一口</b>（最大房间的军械库），<b style="color:#ff6a5a">V 级军火箱全图随机、约五局一遇</b>，箱内保底 <b>T5 特种装</b>、一次出 4 件。开箱要消耗一次对应等级的<b>钥匙</b>（钥匙能开同级及更低的箱子，有使用次数，用尽报废）。钥匙还能在<b style="color:#8fd0ff">工坊合成表</b>用 <b style="color:#ffd76a">16 份原材料</b>做一把（投料品质决定 I~V 级，越好的料出越高级的钥匙）；另外两条路是<b>开箱掉落</b>（<b style="color:#ffd76a">i 级箱最多掉 i+1 级钥匙</b>，V 级封顶；普通箱只出 I 级）与<b>商店购买</b>（<b>材料商店</b> I~II 卢布、<b>黑市</b> III~V GP 币；Raider 身上也会揣一把）。钥匙带进图才算数，死了就丢——<b style="color:#ffd23f">入场前在配装大厅的「钥匙串」逐把勾选</b>，不想冒险的钥匙留在仓库，绝对安全。<br>
           <b style="color:#8fb0c8">改装模块不可合成</b>：弹种适配组件 / 膛压组件 / 改装模块既不能用材料造，也不能两两升阶，只能从<b>保险箱与 Raider</b>身上掉落，或在<b>枪械商店（低阶，卢布）</b>与<b>黑市（高阶，GP 币）</b>购买。膛压组件决定<b>改装等级</b>（每级主伤害 <b>×${MAYHEM.corePower}</b>，V 级约 ×1.34），弹种适配组件更换枪械适配弹药。<br>
           <b style="color:#8fe07a">可互动设施</b>：<b>监狱 / 小镇 / 大坝</b>里有医疗站（回 45 血并止血）、弹药柜（补满备弹）、警报器（拉响把 AI 引过去，撤离前调虎离山）与<b style="color:#8fd0ff">泄洪闸</b>——闸门一开，水库放空，水底露出 <b style="color:#ffd23f">IV 级 + III 级保险箱</b>各一口，代价是巨响会招来一票人。<br>
@@ -303,8 +345,20 @@ UI.raidSetup=function(){
         ${gearVal>0&&!canIns?`<span style="color:var(--muted);font-size:12px;">卢布不足，无法投保</span>`:''}
       </div>
 
+      <!-- v0.39.0：战地契约（局外接、局内推进、完成给具名装备）+ 阵亡装备限时赎回 -->
+      <div class="row" style="margin-top:12px;gap:14px;align-items:flex-start;flex-wrap:wrap;">
+        <div style="flex:1 1 340px;min-width:290px;">
+          <div class="raid-result-label" style="margin:0 0 6px;">战地契约（第 ${cTier} 档 · 已完成 ${cDone} 单，完成即刷新、越做越难）</div>
+          <div class="raid-list">${contractHtml}</div>
+        </div>
+        <div style="flex:1 1 340px;min-width:290px;">
+          <div class="raid-result-label" style="margin:0 0 6px;">阵亡装备赎回（24 小时内，300% 赎回）</div>
+          <div class="raid-list">${buybackHtml}</div>
+        </div>
+      </div>
+
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:10px;">
-        ${ammoCarried===0?`<div class="raid-tip" style="color:#ff9a8a;width:100%;">未携带弹药：进图后枪是空的，要先搜到 / 买到子弹才能开火（钥匙同样默认不带）</div>`:''}
+        ${ammoCarried===0?`<div class="raid-tip" style="color:#ff9a8a;width:100%;">未携带弹药：进图后枪里没有弹匣，要先搜到 / 买到子弹才能开火（钥匙同样默认不带）</div>`:''}
         <div class="raid-tip">${sel.w.length===0&&!sel.a&&!sel.h&&!sel.s&&cashVal===0?'裸装进场：空手、无甲、无盔、无盾，只带 1 卷绷带 —— 进图翻箱捡枪，捡到即自动上手':`已选 ${sel.w.length} 把枪${sel.a?' + 护甲':''}${sel.h?' + 头盔':''}${sel.s?' + 护盾':''}，装备 ₽${priceText(gearVal)}${cashVal>0?` + 现金 ₽${priceText(cashVal)}`:''}，总价值 <b style="color:#ffd36a">₽${priceText(carryVal)}</b>，局内 Q 循环换枪 / 1~4 直选，多出的枪放背包`}</div>
       </div>
     </div>`);
@@ -378,6 +432,25 @@ UI.raidSetup=function(){
   });
   const insBtn=document.getElementById('btn-raid-ins');
   if(insBtn && !insBtn.disabled) insBtn.onclick=()=>{ UI._raidIns=!UI._raidIns; SFX.ui(); UI.raidSetup(); };
+  /* v0.39.0：契约接取 / 放弃 / 赎回 —— 全部落盘后重开大厅，避免「界面说成功但仓库没变」 */
+  UI.overlay.querySelectorAll('[data-cc]').forEach(el=>{
+    el.onclick=(e)=>{
+      e.stopPropagation();
+      const off=raidContractOffers(Date.now(), stash.contractDone|0).find(o=>o.id===el.dataset.cc);
+      if(off && raidContractAccept(stash, off, Date.now())){ RaidStash.save(stash); SFX.ui(); UI.raidSetup(); }
+    };
+  });
+  UI.overlay.querySelectorAll('[data-cx]').forEach(el=>{
+    el.onclick=(e)=>{ e.stopPropagation(); raidContractAbandon(stash); RaidStash.save(stash); SFX.ui(); UI.raidSetup(); };
+  });
+  UI.overlay.querySelectorAll('[data-bb]').forEach(el=>{
+    el.onclick=(e)=>{
+      e.stopPropagation();
+      const r=raidBuybackBuy(stash, parseInt(el.dataset.bb,10)||0, Date.now());
+      if(r && r.ok){ RaidStash.save(stash); SFX.levelup(); UI.raidSetup(); }
+      else { SFX.hurt(); if(r && r.msg) console.warn("[赎回]", r.msg); }
+    };
+  });
   document.getElementById('btn-raid-shop').onclick=()=>{ SFX.ui(); UI.raidShop({from:'lobby'}); };
   document.getElementById('btn-raid-forge').onclick=()=>{ SFX.ui(); UI.raidForge({from:'lobby'}); };
   document.getElementById('btn-raid-stash').onclick=()=>{ SFX.ui(); UI.raidStash({from:'lobby'}); };
@@ -470,6 +543,10 @@ UI.raidResult=function(res){
     if(res.lost.shield) lost.push(`<span style="color:${shieldColor(res.lost.shield)}">${res.lost.shield.name}(护盾)</span>`);
     for(const w of (res.lost.lootW||[])) lost.push(`<span style="color:${colOf(w)}">${gunNameOf(w)}(物品栏)</span>`);
     for(const h of (res.lost.lootH||[])) lost.push(`<span style="color:${colOf(h)}">${h.name}(物品栏)</span>`);
+    /* v0.38.1：背包里的护甲 / 护盾阵亡后根本没进「丢失」清单 —— lootA 由 _fail 生产却无人读取，
+       背包护盾连数据都没带上（只列了身上那件）。两处一起补，避免玩家以为没丢东西。 */
+    for(const a of (res.lost.lootA||[])) lost.push(`<span style="color:${colOf(a)}">${a.name}(物品栏)</span>`);
+    for(const s of (res.lost.lootS||[])) lost.push(`<span style="color:${shieldColor(s)}">${s.name}(物品栏护盾)</span>`);
     for(const pt of (res.lost.lootP||[])) lost.push(`<span style="color:${colOf(pt)}">${partNameOf(pt)}(配件)</span>`);
     { const g=[]; for(const m of (res.lost.lootM||[])){
         const s=g.find(x=>x.id===m.id); if(s) s.n++; else g.push({ id:m.id, m, n:1 });
@@ -481,6 +558,11 @@ UI.raidResult=function(res){
   const recoveredHtml = (res.recovered&&res.recovered.length)
     ? `<div class="raid-result-label" style="color:#8fe07a;">保险理赔，无人捡走退回：</div>
        <div class="raid-result-items">${res.recovered.map(it=>`<span style="color:${colOf(it)}">${it.name}</span>`).join("，")}</div>` : "";
+  /* v0.39.0（用户要求）：死亡回放 —— 撤离区式死因信息，是玩家自我改进的燃料，
+     也是挫败感的泄压阀。数据由 Raid._deathRecap 在致死那一次写好，这里只负责展示。 */
+  const _rc=(!res.success && typeof Raid!=="undefined" && Raid.player) ? Raid.player.deathRecap : null;
+  const recapHtml = _rc ? `<div class="raid-result-label">死因：</div>
+      <div class="raid-result-items" style="color:#ffb0a8;">被 <b>${_rc.label?(_rc.label+"「"):"「"}${_rc.name}」</b>${_rc.dist?("在 "+_rc.dist+"m 外"):"贴身"}击杀${_rc.gun?("（"+_rc.gun+"）"):""}，期间受击 <b>${_rc.hits}</b> 次、累计 <b>-${_rc.dmg}</b>${_rc.elite?("<br>对手词条："+_rc.elite):""}</div>` : "";
   const insNote = res.insured ? `<div class="hint">本次已支付保费 ₽${res.insuredPaid}。</div>` : "";
   const mm=Math.floor(res.time/60), ss=Math.floor(res.time%60);
   UI._set(`
@@ -497,6 +579,7 @@ UI.raidResult=function(res){
       </div>
       <div class="raid-result-label">${res.success?"带出并入库：":"丢失："}</div>
       <div class="raid-result-items">${itemsHtml}</div>
+      ${recapHtml}
       ${recoveredHtml}
       <div class="row" style="justify-content:center;margin-top:18px;">
         <button class="btn" id="btn-raid-again">返回大厅</button>
@@ -539,7 +622,7 @@ UI.raidPause=function(confirmQuit){
   UI._set(`
     <div class="panel" style="text-align:center;max-width:460px;">
       <h2 class="title-big" style="font-size:32px;">已暂停</h2>
-      <div class="subtitle">撤离突袭模式 · 地图「海关流域」（工业区 / 密林 / 河谷 / 铁路 / 监狱 / 小镇 / 大坝）</div>
+      <div class="subtitle">撤离区模式 · 地图「海关流域」（工业区 / 密林 / 河谷 / 铁路 / 监狱 / 小镇 / 大坝）</div>
       <p style="color:var(--muted);">撤离倒计时已停止。继续行动，或放弃突袭返回大厅。</p>
       <div class="row" style="justify-content:center;margin-top:16px;">
         <button class="btn ghost" id="btn-raid-quit">放弃突袭（装备丢失）</button>

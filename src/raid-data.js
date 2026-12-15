@@ -4,7 +4,7 @@
  * 共享同一全局词法作用域。verify 的 raidSrc 会聚合全部 raid-*.js 做源码断言。
  * ========================================================================= */
 /* =========================================================================
- * raid.js — 撤离突袭模式（Escape from  风格离线突袭）
+ * raid.js — 撤离区模式（Escape from Borderops 风格离线突袭）
  *
  * 参考《逃离撤离区》玩法：
  *   · 硬核撤离射击：地图「海关流域」（工业区 + 北境密林 + 中央河谷 + 铁路枢纽），
@@ -254,6 +254,27 @@ function raidExtractFeeMult(carryVal){
  * 结果：裸装仍是 ₽90 量级，带 3 万装备 ≈₽1,040（原 ₽420），带 9 万 ≈₽3,760（原 ₽1,350）。 */
 const RAID_FEE_GEAR_K = 2.6;     // 装备估值计价放大系数
 const RAID_FEE_CAP_K  = 2.6;     // 车费天花板倍数
+/* v0.36.1（用户定档）：敌人身上的装备掉落概率按品阶（tier 1~12）取。
+ *   T5 = 10%，之后**每高一档 ×0.5**；往前反推同样 ×2（T4 20%、T3 40%、T2 80%、T1 封顶 100%）。
+ *   这样「T5 装备」成为分水岭：低档尸体照旧能翻到东西，高档只留极小概率，
+ *   主要靠箱子 / 黑市 / 部件补偿。枪按品质档（1~12）、护甲 / 头盔按 tier 共用这一张表。
+ *   纯函数、不碰 RNG —— 联机两端与 verify 复算结果一致。 */
+const RAID_GEAR_DROP_ANCHOR = 5;     // 锚点档位
+const RAID_GEAR_DROP_P      = 0.10;  // 锚点档掉率
+/* v0.42.0（用户要求）：Boss 掉落高级枪械的概率调小。仅对 bounty 的枪械生效，
+   护甲 / 头盔 / 材料掉率不变；Boss 保底战利品里的「整枪」份额也同步从 1/4 降到 1/8。 */
+const RAID_BOSS_GUN_DROP_MUL = 0.45;
+function raidGearDropChance(tier){
+  const t=M.clamp(Math.round(Number(tier)||1), 1, 12);
+  return M.clamp(RAID_GEAR_DROP_P * Math.pow(2, RAID_GEAR_DROP_ANCHOR - t), 0.004, 1);
+}
+
+function raidExtractFee(zone, carryVal){
+  if(!zone || !zone.cost) return 0;
+  const v=Math.max(0, carryVal||0);
+  const base = zone.cost*0.28 + v*(zone.feeRate||0.018)*RAID_FEE_GEAR_K;
+  return Math.round(M.clamp(base*raidExtractFeeMult(v), 60, zone.cost*RAID_FEE_CAP_K)/10)*10;
+}
 /* 注：raidCarriedGearValue（撤离费按携带装备估值，#7）定义在 raid-core3.js 顶部
    —— 那里有富余行数，避免 raid-data.js 越过 2000 行分片上限。 */
 
@@ -335,7 +356,7 @@ const RAID_INDOOR = [
 const RAID_ROUND_KINDS = { bush:1, rock:1, tree:1, scrap:1 };
 
 /* ----------------------------- 枪械 / 护甲 ----------------------------- */
-// 撤离突袭模式已全面改用「旧刷宝体系」程序化枪械（blGunGen / blGunConvert），
+// 撤离区模式已全面改用「旧刷宝体系」程序化枪械（blGunGen / blGunConvert），
 // 此处只保留 AI / 掉落 / 超市铺货所用的枪型池
 const RAID_GUN_TYPES = ["pistol","smg","shotgun","rifle","sniper"];
 
@@ -409,7 +430,7 @@ const RAID_AMMO_STARTER = {     // 新档 / 旧档迁移时发的起步弹药（
 };
 
 /* ----------------------------- 9 阶统一品级 -----------------------------
- * 全场战利品共用同一套品级刻度（共 9 阶，严格由低到高）：
+ * 撤离区全战利品共用同一套品级刻度（共 9 阶，严格由低到高）：
  *   民用 · 翻新 · 制式 · 军规 · 精工 · 特种 · 试验 · 原型 · 竞赛
  * 改为军工品质刻度和低饱和军规配色；
  *   regen（护甲自动回复）全部归零 —— 现实护甲耐久只能维修，不会待维修。
@@ -713,14 +734,6 @@ function raidPlayerBeam(R){
     reach: sniper ? RAID_LIT.sniperReach : RAID_LIT.reach,
     sniper,
   };
-}
-/* 手持武器的移速倍率（目前只有狙击枪有惩罚）。只看主手 —— 副手要紧的是正在用的那把。 */
-function raidGunMoveMul(p){
-  const g=p&&p.gun;
-  /* v0.36.0：枪械自带的持枪移速（人体工学套件 / 短刃工业这类厂商的紧凑枪身）
-     终于进结算 —— 之前 moveMul 只在 Weapon 里算过，扁平枪械对象根本没有这个字段。 */
-  const own = (g && g.moveMul!==undefined) ? M.clamp(g.moveMul, 0.7, 1.35) : 1;
-  return ((g && (g.type==="sniper"||g.cat==="sniper")) ? RAID_SNIPER_MOVE_MUL : 1) * own;
 }
 function raidPlayerLit(R, x, y){
   const p=R&&R.player; if(!p) return false;
@@ -1186,15 +1199,18 @@ function raidBountyLoot(){
   out.push(pt);
   // ③ 装备三选一（护甲 / 头盔 / 整枪），品质至少 T3
   const qt=RNG.ri(3,4);
-  const pick=RNG.ri(0,3);
-  if(pick===0)      out.push(raidMakeArmor(RNG.ri(4,6), qt));
-  else if(pick===1) out.push(raidMakeHelmet(RNG.ri(4,6), qt));
-  else if(pick===3) out.push(raidMakeShield(RNG.ri(4,6), qt));
+  /* v0.42.0：Boss 保底三件里「整枪」份额 1/4 → 1/8，且紫色只在枪分支里 35% 出。
+     护甲 / 头盔 / 护盾分支保持原概率（pick 0~1 甲 / 2~3 盔 / 4~6 盾 / 7 枪）。 */
+  const pick=RNG.ri(0,7);
+  if(pick<2)      out.push(raidMakeArmor(RNG.ri(4,6), qt));
+  else if(pick<4) out.push(raidMakeHelmet(RNG.ri(4,6), qt));
+  else if(pick<7) out.push(raidMakeShield(RNG.ri(4,6), qt));
   else {
-    const g=blGunGen(24, { type:RNG.pick(RAID_GUN_TYPES), rarity:RAID_TIER_TO_RARITY[qt] });
+    const gqt=RNG.chance(0.35)?4:3;
+    const g=blGunGen(24, { type:RNG.pick(RAID_GUN_TYPES), rarity:RAID_TIER_TO_RARITY[gqt] });
     ensureGunAffixes(g);
     g.uid="bq"+Math.floor(Math.random()*1e9).toString(36); g.kind="weapon";
-    g.qTier=qt; g.qName=RAID_TIERS[qt].name; g.qColor=RAID_TIERS[qt].color;
+    g.qTier=gqt; g.qName=RAID_TIERS[gqt].name; g.qColor=RAID_TIERS[gqt].color;
     out.push(g);
   }
   return out;
@@ -1894,26 +1910,8 @@ const RaidStash = {
   },
   /* 写失败（配额满 / 隐私模式）时不再静默：Store 会限流告警并降级到内存，
      本局仍可正常游玩，只是刷新后会回到上一次成功落盘的进度。 */
-  /* v0.37.0：写盘后镜像云存档（去抖 2.2s；云 KV 约 50 QPS 且全站共用）。失败只降级。 */
-  save(d){
-    try{ if(d && typeof d==="object") d._ts=Date.now(); }catch(e){ /* 冻结对象就跳过时间戳 */ }
-    const ok=Store.setJSON(this.KEY, d);
-    try{
-      if(typeof ToySdk!=="undefined" && ToySdk.inToy) ToySdk.save(JSON.stringify(d));
-    }catch(e){ /* 云存档是增强项，失败只降级不报错 */ }
-    return ok;
-  },
-  adoptCloud(raw){   /* v0.37.0：冷启动采纳云端存档，只有云端 _ts 更新时才覆盖本地 */
-    try{
-      const d = typeof raw==="string" ? JSON.parse(raw) : raw;
-      if(!d || typeof d!=="object" || !Array.isArray(d.weapons)) return false;
-      const local=Store.getJSON(this.KEY, null,
-        v=>v && typeof v==="object" && !Array.isArray(v) && Array.isArray(v.weapons)) || {};
-      if((d._ts||0) <= (local._ts||0)) return false;
-      Store.setJSON(this.KEY, d);
-      return true;
-    }catch(e){ return false; }
-  },
+  /* v0.37.0：写盘后镜像云存档（B 站 Toy 环境外 no-op）；云端采纳在 raid-core3 挂载 */
+  save(d){ try{ if(d&&typeof d==="object") d._ts=Date.now(); }catch(e){ /* 冻结对象跳过 */ } const ok=Store.setJSON(this.KEY,d); try{ if(typeof ToySdk!=="undefined"&&ToySdk.inToy) ToySdk.save(JSON.stringify(d)); }catch(e){ /* 云存档失败只降级 */ } return ok; },
 };
 
 /* ----------------------------- PMC / Scav ----------------------------- */
@@ -1934,7 +1932,7 @@ class RaidOperator {
     // 打穿即报废：纳米自愈不能把已归零的护甲救回来（否则「回归血肉」会每帧反复横跳）
     this.armorBroken=this.maxArmor>0 && this.armor<=0;
     // v0.14.11：能量护盾层（精锐 / Boss）——优先级高于护甲，破盾后才轮到护甲，
-    // 让「护盾型蓝血条 / 电击 ×2.00」在撤离突袭模式里真的有目标。
+    // 让「护盾型蓝血条 / 电击 ×2.00」在撤离区模式里真的有目标。
     this.shieldGear=o.shieldGear||null;
     this.shieldPerks=(o.shieldPerks||[]).slice();
     const _sp=new Set(this.shieldPerks);

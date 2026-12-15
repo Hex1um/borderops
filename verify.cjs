@@ -53,21 +53,21 @@ vm.createContext(sandbox);
  * verify 用「聚合清单」加载：拆分后自动改用分片，未拆分时回退单文件 raid.js。
  * 懒加载模块（world/endless/dust2/br 等）在生产 HTML 里延迟注入，但 vm 逻辑回归
  * 仍全量加载，保证断言覆盖不因懒加载而缩水。 */
-const RAID_PARTS = ['raid-data','raid-legends','raid-geometry','raid-core','raid-core2','raid-core3','raid-render','raid-ui','raid-ui2'];
+const RAID_PARTS = ['raid-data','raid-legends','raid-geometry','raid-core','raid-ai','raid-fx','raid-core2','raid-core3','raid-art','raid-render','raid-ui','raid-ui2'];
 const hasParts = RAID_PARTS.every(n => fs.existsSync(path.join(SRC, n + '.js')));
 const raidModules = hasParts ? RAID_PARTS : ['raid'];
 const LAZY_PARTS = ['world', 'endless', 'dust2', 'br'];   // 生产环境按需加载，vm 里始终加载
 
 // 顺序与 index.html 的常驻脚本一致（main.js 会 new Game() 故跳过）
-const files = ['sanitize', 'config', 'util', 'store', 'weapons', 'items', 'shields', 'skills', 'player', 'enemies', 'combat',
+const files = ['sanitize', 'config', 'util', 'store', 'world-prompt', 'world-pack', 'weapons', 'items', 'shields', 'skills', 'player', 'enemies', 'combat',
   ...LAZY_PARTS.slice(0, 3), 'shop', 'input', 'render', 'ui', 'viewmode', 'fpview',
-  'toy-sdk', ...raidModules, 'net', 'net-p2p', 'auction', LAZY_PARTS[3], 'save', 'toy-rank'];
-let loaded = 0;
+  ...raidModules, 'world-gen', 'net', 'net-p2p', 'auction', LAZY_PARTS[3], 'save', 'toy-sdk', 'toy-rank', 'toy-account'];
+let loaded = 0, loadFail = 0;
 for (const f of files) {
   try {
     vm.runInContext(fs.readFileSync(path.join(SRC, f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });
     loaded++;
-  } catch (e) { console.log(`LOAD FAIL ${f}.js: ${e.message}`); }
+  } catch (e) { loadFail++; console.log(`LOAD FAIL ${f}.js: ${e.message}`); }
 }
 console.log(`loaded ${loaded}/${files.length} modules (main.js intentionally skipped)`);
 
@@ -87,6 +87,10 @@ function check(name, got, want, tol = 0.6) {
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(54)} got=${(+got).toFixed(2)} want=${(+want).toFixed(2)}`);
   ok ? pass++ : fail++;
 }
+/* v0.42.0（排查修复）：以前模块加载失败只打印一行 LOAD FAIL，不增加 fail 计数，
+   verify 依旧显示全绿 —— 这会把「整文件没执行」伪装成「通过」。现在直接计入门禁。 */
+check('全部模块加载成功（LOAD FAIL = 0）', loadFail, 0, 0.001);
+
 function mkTarget(o = {}) {
   return Object.assign({
     alive: true, isPlayer: false, remote: false, ghost: false,
@@ -447,6 +451,9 @@ dmgOn(plBase, 100, phys); dmgOn(pl, 100, phys);
 check('护甲保全减少耐久损耗 35%', (1000 - pl.armor) / (1000 - plBase.armor), 0.65, 0.01);
 check('plate 折扣绝对值', 1000 - pl.armor, 29.25, 0.6);
 // surge：破盾迟滞周围目标
+/* v0.41.0：验证命中火花需要真实实现，先把原函数留一份（下面仍 stub 掉，避免刷屏） */
+const REAL_SPAWN_HIT = Raid.spawnHit;
+sandbox.__realHit = REAL_SPAWN_HIT;   // 注入沙箱，供第 62 组断言调用
 Raid.spawnHit = () => {};
 const org = mkSOp({ shield: 1, maxShield: 1, shieldInvulnBase: 0, shieldPerks: ['surge'], x: 0, y: 0 });
 const near = mkTarget({ x: 50, y: 0 }), far = mkTarget({ x: 400, y: 0 });
@@ -528,15 +535,14 @@ for (let i = 0; i < 200; i++) {
   if ((g.ilvl || 0) > SCAV_MAX) badIlvl++;
   const ri = RAR.findIndex(r => r.id === g.rarity);
   if (ri > 2) badRarity++;
-  const scavNames = Object.values(G('SCAV_GUN_MODELS')).flat();
-  if (!scavNames.some(n => String(g.name||'').indexOf(n) === 0)) badName++;
+  if (!/^(P-11|P-6|P-43|P-18|P-33|G-133|G-106|G-870|G-153|G-23|S-91|S-9|S-19|S-5)(，(PS|T|RIP))?$/.test(g.name)) badName++;
   const sh = g.element === 'none' ? 'PS' : (ELEMENTS[g.element] || {}).short;
   if (!/^(PS|T|RIP)$/.test(sh)) badAmmo++;
 }
 check('Scav 枪型只在手枪/霰弹/冲锋枪池', badType, 0, 0.001);
 check('Scav 枪械等级封顶 8', badIlvl, 0, 0.001);
 check('Scav 品质封顶蓝品', badRarity, 0, 0.001);
-check('Scav 型号全部来自原创低阶型号池', badName, 0, 0.001);
+check('Scav 型号全部为塔科夫低阶实装名', badName, 0, 0.001);
 check('Scav 弹药只出 PS/T/RIP', badAmmo, 0, 0.001);
 let lootBad = 0;
 for (let i = 0; i < 80; i++) {
@@ -954,8 +960,11 @@ check('未选的口径一发不带', carryDefault.some.light, 200, 0.001);
 check('仓库按携带量扣减', carryDefault.some.stash, 240, 0.001);
 check('钥匙默认一把不带', /if\(!Array\.isArray\(UI\._raidKeys\)\) UI\._raidKeys=\[\];/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('开始突袭不再兜底全带钥匙', /UI\._raidKeys\.slice\(\):\[\]/.test(raidSrc) ? 1 : 0, 1, 0.001);
-/* v0.32.0：默认改成带 3 条（90 发），原「默认 0 发」的契约作废 */
-check('大厅弹药默认带 3 条（90 发）', /RAID_AMMO_STACK\*3/.test(raidSrc) ? 1 : 0, 1, 0.001);
+/* v0.41.0（用户要求改回）：**默认一发都不带**，玩家自己拖；
+   页脚必须有「未携带弹药」的红字提醒，避免又变成「以为功能坏了」 */
+check('大厅弹药默认一发不带 + 有红字提醒',
+  (/const n=\(sel && sel\.id===cur\.id\) \? Math\.max\(0, Math\.min\(sel\.n\|0, cap\)\) : 0;/.test(raidSrc)
+   && /未携带弹药：进图后枪里没有弹匣/.test(raidSrc)) ? 1 : 0, 1, 0.001);
 
 /* v0.21.1：显示密度「精简 / 完整」—— 折中方案，显示层决定，不改写存档名 */
 const dispTest = JSON.parse(G(`JSON.stringify((()=>{
@@ -1036,7 +1045,7 @@ check('血条右侧不再有类型小方块', /o\.x\+w\/2\+3/.test(raidSrc) ? 1 
 check('开火写入 muzzleT / kick', /sh\.muzzleT = 0\.075/.test(raidSrc) && /sh\.kick = Math\.min/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('muzzleT / kick 每帧衰减', /o\.muzzleT=Math\.max\(0,\(o\.muzzleT\|\|0\)-dt\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('3D 枪口火焰改由 muzzleT 驱动', /if\(\(p\.muzzleT\|\|0\) > 0\)/.test(fpSrc) ? 1 : 0, 1, 0.001);
-check('3D 持枪改为竖握（长度方向压缩）', /const sxa=-0\.74\*sc, syb=0\.94\*sc/.test(fpSrc) ? 1 : 0, 1, 0.001);
+check('3D 持枪竖握且放大（长度压缩 0.84 / 高度 1.02）', /const sxa=-0\.84\*sc, syb=1\.02\*sc/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('3D 手臂在屏幕空间重画', /_fpArms\(ctx, w, h, fh, rh, gunAng/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('2D 手持模型有开火火光', /globalCompositeOperation="lighter"/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
@@ -1515,34 +1524,34 @@ const LSET = (k, v) => G('localStorage.setItem(' + JSON.stringify(k) + ',' + JSO
 const LGET = k => G('localStorage.getItem(' + JSON.stringify(k) + ')');
 __store.clear();
 check('空存档不生成空码', G('Save.exportCode()')===null?1:0, 1, 0.001);
-LSET('borderlands_web_save_v1', JSON.stringify({ name:'老兵·贺一杰', gold:12345, weapons:[] }));
+LSET(G('Save.LEGACY_KEY'), JSON.stringify({ name:'老兵·贺一杰', gold:12345, weapons:[] }));
 LSET('raid_stash_v2', JSON.stringify({ gold:999, guns:[] }));
-const __before = LGET('borderlands_web_save_v1');
+const __before = LGET(G('Save.LEGACY_KEY'));
 const __code = G('Save.exportCode()');
 check('存档码格式 BOPS1-<hash>-<b64url>', /^BOPS1-[0-9a-f]{8}-[A-Za-z0-9_-]+$/.test(__code)?1:0, 1, 0.001);
 check('存档码只含 URL 安全字符', !/[^A-Za-z0-9_-]/.test(__code)?1:0, 1, 0.001);
 __store.clear();
 const __imp = G('Save.importCode(' + JSON.stringify(__code) + ')');
 check('存档码导入成功（2 项）', (__imp && __imp.ok && __imp.count===2)?1:0, 1, 0.001);
-check('存档码往返字节一致', LGET('borderlands_web_save_v1')===__before?1:0, 1, 0.001);
-check('存档码中文无损', String(LGET('borderlands_web_save_v1')).indexOf('老兵')>=0?1:0, 1, 0.001);
+check('存档码往返字节一致（旧码导入后落在新键）', LGET(G('Save.KEY'))===__before?1:0, 1, 0.001);
+check('存档码中文无损', String(LGET(G('Save.KEY'))).indexOf('老兵')>=0?1:0, 1, 0.001);
 check('存档码带入塔科夫仓库', String(LGET('raid_stash_v2')).indexOf('999')>=0?1:0, 1, 0.001);
 check('损坏存档码被拒（校验和）', G('Save.importCode(' + JSON.stringify(__code.slice(0,-8)) + ').ok')===false?1:0, 1, 0.001);
 check('非法前缀被拒', G('Save.importCode("hello").ok')===false?1:0, 1, 0.001);
 const __wsCode = __code.slice(0, 20) + '\n ' + __code.slice(20);
 check('存档码容忍粘贴换行/空格', G('Save.importCode(' + JSON.stringify(__wsCode) + ').ok')===true?1:0, 1, 0.001);
-const __evil = G('(function(){ var b=_b64enc(JSON.stringify({app:"borderops",data:{__evil__:"x","borderlands_web_save_v1":"{}"}})); return "BOPS1-"+_b64hash(b)+"-"+b; })()');
+const __evil = G('(function(){ var b=_b64enc(JSON.stringify({app:"borderops",data:{__evil__:"x","__evil_key__":"{}"}})); return "BOPS1-"+_b64hash(b)+"-"+b; })()');
 __store.clear();
 G('Save.importCode(' + JSON.stringify(__evil) + ')');
 check('存档码拒绝写白名单外 key', !__store.has('__evil__')?1:0, 1, 0.001);
-check('存档码仍写入合法 key', __store.has('borderlands_web_save_v1')?1:0, 1, 0.001);
+check('白名单外的码一项都不写', __store.size===0?1:0, 1, 0.001);
 
 let __migBad = 0;
 for (const s of Legacy.samples) {
   __store.clear();
   const raw = JSON.stringify(s.data);
   LSET(s.key, raw);
-  if (s.key === 'borderlands_web_save_v1') {
+  if (s.key === G('Save.KEY') || s.key === G('Save.LEGACY_KEY')) {
     let okLoad = false;
     try { okLoad = G('(function(){try{var d=Save.load(); return !!d && typeof d==="object";}catch(e){return false;}})()'); } catch (e) {}
     if (!okLoad) __migBad++;
@@ -1556,10 +1565,37 @@ for (const s of Legacy.samples) {
   const c2 = G('Save.exportCode()');
   __store.clear();
   const r2 = G('Save.importCode(' + JSON.stringify(c2) + ')');
-  if (!(r2 && r2.ok && LGET(s.key) === raw)) __migBad++;
+  /* v0.36.3：旧存档键在导入时被重映射到新键，所以比较的是「落盘目标键」 */
+  const __tgt = (s.key === G('Save.LEGACY_KEY')) ? G('Save.KEY') : s.key;
+  if (!(r2 && r2.ok && LGET(__tgt) === raw)) __migBad++;
 }
 check('旧存档样本数量 >= 4', Legacy.samples.length>=4?1:0, 1, 0.001);
 check('旧存档样本迁移/往返全通过', __migBad===0?1:0, 1, 0.001);
+
+/* v0.36.3：存档键去商标化 —— 旧键读到即上迁，写只写新键 */
+const __keyMig = JSON.parse(G(`JSON.stringify((()=>{
+  const keep={set:Store.set, get:Store.get};
+  const mem={};
+  Store.get = k => mem[k];
+  Store.set = (k,v)=>{ mem[k]=v; return true; };
+  mem[Save.LEGACY_KEY] = JSON.stringify({name:"老档", gold:777, weapons:[]});
+  const d = Save.load();
+  const out = { loaded:!!d && d.gold===777,
+    newKey: mem[Save.KEY]!==undefined,
+    legacyKept: mem[Save.LEGACY_KEY]!==undefined };
+  out.migratedContent = mem[Save.KEY].indexOf("老档")>=0;
+  out.legacyIntact = mem[Save.LEGACY_KEY] === JSON.stringify({name:"老档", gold:777, weapons:[]});
+  /* 写档路径只能碰新键：save / saveMeta 里出现的必须是 this.KEY */
+  const wsrc = String(Save.save) + String(Save.saveMeta);
+  out.writeUsesNewKey = wsrc.indexOf("Store.setJSON(this.KEY")>=0 && wsrc.indexOf("LEGACY_KEY")<0;
+  Store.set=keep.set; Store.get=keep.get;
+  return out;
+})())`));
+check('旧存档键读到即迁移到新键（旧键保留备份）',
+  (__keyMig.loaded && __keyMig.newKey && __keyMig.legacyKept)?1:0,1,0.001);
+check('迁移写入新键的内容正确、旧键原样保留', (__keyMig.migratedContent && __keyMig.legacyIntact)?1:0,1,0.001);
+check('写档路径只碰新键（save / saveMeta 不含 LEGACY_KEY）', __keyMig.writeUsesNewKey?1:0,1,0.001);
+check('存档键不含商标字样', /^[a-z0-9_]+$/.test(G('Save.KEY')) && G('Save.KEY').indexOf('borderlands')<0 ?1:0,1,0.001);
 
 /* ==================== v0.22.0 组 33：赌博机 EV / 经济护栏（评价 6） ==================== */
 console.log('');
@@ -1769,9 +1805,10 @@ check('3D 手电按墙顶/墙脚分成三段', /const wallBot = horizon \+ \(thi
 check('3D 条带边界取整对齐（不叠亮缝）', /Math\.round\(s\*w\/SEGS\)/.test(__fp2)?1:0, 1, 0.001);
 check('3D 探照灯被墙挡住不投光', /if\(zb\[c\] < depth - 24\) continue;/.test(__fp2)?1:0, 1, 0.001);
 check('3D 室内压暗 0.82（纯深色，不动暖色）', /0\.82\*indoor/.test(__fp2)?1:0, 1, 0.001);
-check('2D 室内压暗 0.52', /0\.52\*indoor/.test(__rd2)?1:0, 1, 0.001);
+check('2D 室内压暗 0.36（保留暗部但不吞掉地面纹理）', /0\.36\*indoor/.test(__rd2)?1:0, 1, 0.001);
 check('室内亮度按 dt 指数逼近（无硬切）', /this\.indoor \+ \(want-this\.indoor\)\*Math\.min\(1, dt\*4\.5\)/.test(raidSrc)?1:0, 1, 0.001);
-check('房间地面改纯黑 #010203', /rm\.extract\?"#25452f":"#010203"/.test(__rd2)?1:0, 1, 0.001);
+check('房间地面走 RaidArt.roomFloor（暗而可辨，不再纯黑一块）',
+  /RaidArt\.roomFloor\(ctx, rm\)/.test(__rd2) && /rm\.extract\s*\?\s*"#28492f"\s*:\s*"#121a1f"/.test(raidSrc)?1:0, 1, 0.001);
 
 /* --- 地面枪械对比面板 / 局时常量 / 撤离保底 --- */
 check('地面枪械对比面板存在', /_groundGunPanel\(ctx, R, c, v/.test(__rd2)?1:0, 1, 0.001);
@@ -1861,7 +1898,10 @@ check('涌潮随机源同 seed 同序列（两端一致）',
 check('涌潮随机源不同 seed 不同序列', _sg1[0] !== _sg3[0] ? 1 : 0, 1, 0.001);
 check('涌潮触发在 hostSim 之外（容器表两端同长）',
   /surgeIdx<RAID_SURGE_AT\.length/.test(raidSrc) && !/hostSim\)\{[\s\S]{0,400}_surge\(/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('空投箱按 V 级军火箱出货', /else if\(c\.airdrop\)/.test(raidSrc) && /_rollVaultLoot\(5, c\.x, c\.y\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
+/* v0.40.3（用户要求「空投装备等级不要太高」）：从 V 级军火箱（保底 T7）降到 III 级箱（保底 T2） */
+check('空投箱改按 III 级箱出货（不再是 V 级军火箱）',
+  /else if\(c\.airdrop\)/.test(raidSrc) && /raidAirdropOpen\(this, c\)/.test(raidSrc)
+  && !/_rollVaultLoot\(5, c\.x, c\.y\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('空投搜得比常规箱子久（1.5s）', /c\.airdrop\) \? 1\.5/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('空投有世界信标与小地图标记',
   /R\.airdrops && R\.airdrops\.length/.test(__rd2) && /for\(const a of \(R\.airdrops\|\|\[\]\)\)/.test(__rd2) ? 1 : 0, 1, 0.001);
@@ -2164,8 +2204,8 @@ check('热点半径与亮核位移仍由 RAID_FLASH 驱动',
  * 把刚提亮的亮度又打对折 —— 「参数翻倍、画面几乎没变亮」的真因。
  * 3D 的 _lighting 一直是先压暗后 lighter，2D 现在与它对齐。 */
 check('2D 室内压暗画在光照层之前（不压手电）',
-  __rd2.indexOf('0.52*indoor') >= 0 &&
-  __rd2.indexOf('0.52*indoor') < __rd2.indexOf('this._lightLayer(ctx, game, cam, vw, vh);') ? 1 : 0, 1, 0.001);
+  __rd2.indexOf('0.36*indoor') >= 0 &&
+  __rd2.indexOf('0.36*indoor') < __rd2.indexOf('this._lightLayer(ctx, game, cam, vw, vh);') ? 1 : 0, 1, 0.001);
 check('压暗层已从 render() 移到 scene()',
   __rd2.split('\n').slice(0, 40).join('\n').indexOf('0.52*indoor') < 0 ? 1 : 0, 1, 0.001);
 check('压暗用世界坐标覆盖可见区（scene 已有相机变换）',
@@ -2723,7 +2763,8 @@ check('_damage 挂上 raidHitLock（玩家与 AI 共用）',
 check('自瞄受击例外但仍要 _los',
   /hb && hb\.alive && \(o\.hitByT\|\|0\)>M\.now\(\)/.test(raidSrc) &&
   /this\._los\(o\.x,o\.y,hb\.x,hb\.y\)\) return hb;/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('AI 受击目标优先级最高（-4000）', /locked \? -4000/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('AI 受击目标优先级最高（受击锁定抢先返回）',
+  /if\(raidHitLocked\(b,o\)\)\{ if\(dd<lockD\)/.test(raidSrc) && /if\(lock\) return \{ tgt:lock, locked:true \}/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
 /* --- ③ 黑市只卖 5~8 档（枪 / 盾 / 甲 / 盔） --- */
 check('黑市档位表为 [5,6,7,8]', /const TIERS=\[5,6,7,8\]/.test(raidSrc) ? 1 : 0, 1, 0.001);
@@ -3027,8 +3068,8 @@ check('护甲 T8+T9 抽样占比 <0.2%',
 /* ③ AI 视角：角度归一 + dt 归一转向 + 感知迟滞 + 不隔墙开枪 */
 check('lerpAngle 输出归一化（恒在 [-π,π]）',
   Math.abs(G('M.lerpAngle(3.0,-3.0,1)')) <= Math.PI+1e-9 ? 1 : 0, 1, 0.001);
-check('AI 转向按 dt 归一（_face 存在且用 pow）',
-  (typeof G('Raid._face')==='function' && /Math\.pow\(1 - /.test(raidSrc))?1:0, 1, 0.001);
+check('AI 转向按 dt 归一（_face 用 pow 换算帧率）',
+  (typeof G('Raid._face')==='function' && /Math\.pow\(1-M\.clamp\(/.test(raidSrc))?1:0, 1, 0.001);
 check('AI 感知迟滞 0.6s（消除视角抖动）',
   /b\._seenHold = 0\.6/.test(raidSrc) && /const aware = canSee \|\| \(b\._seenHold>0/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('迟滞期间不隔墙开枪（开火仍只认 canSee）',
@@ -3149,9 +3190,9 @@ check('瞄准镜参与 2D 瞄具渲染',
 
 /* ④ AI 手电不再跳动：角速度上限 + 目标黏性 + 预判限幅  ⑤ 循光 */
 check('AI 转向有角速度上限（光锥不会甩）',
-  /const cap = \(maxTurn\|\|6\.0\) \* Math\.max\(0\.0001, dt\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('AI 目标黏性（不再每帧切目标）',
-  /const stick = \(o===b\._tgt && o\.alive\) \? -140 : 0/.test(raidSrc) ? 1 : 0, 1, 0.001);
+  /const cap=maxTurn\|\|6\.0;/.test(raidSrc) && /M\.clamp\(d\*Math\.min\(1,t\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('AI 目标黏性 260px（不再每帧切目标）',
+  /const score=dd\+pri\+\(sticky\?-260:0\);/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('AI 预判速度做了限幅 + 一阶低通',
   /b\._tvx = \(b\._tvx===undefined\) \? ivx : b\._tvx\*0\.82 \+ ivx\*0\.18/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('AI 被手电照到会循光找来源',
@@ -3197,8 +3238,8 @@ check('反应进度衰减放慢（1.5 → 0.6）',
   /_detectT\|\|0\)-dt\*0\.6/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('预判偏移限幅（≤ min(70px, 10% 距离)）',
   /lmax=Math\.min\(70, d\*0\.10\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('贴边吸附（残差 <0.10rad 直接对齐）',
-  /if\(Math\.abs\(M\.normAngle\(realAng-b\.angle\)\) < 0\.10\) b\.angle=M\.normAngle\(realAng\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('贴边吸附改成换瞄准点（同帧只转一次，角速度不叠加）',
+  /if\(Math\.abs\(M\.normAngle\(realAng-b\.angle\)\) < 0\.10\)\{ aimX=tgt\.x; aimY=tgt\.y; \}/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('循光不劫持已警觉单位（!b.lastSeen）',
   /if\(!aware && !b\.investigate && !b\.lastSeen && b\.gun\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
@@ -3233,7 +3274,7 @@ check('注意锥：隔墙不察觉', (!__t53.err && __t53.walled===false)?1:0, 1
 check('窄锥 _aiAware 仍只认光锥（侧向不算看见 → 不开火）',
   (!__t53.err && __t53.awareSide===false)?1:0, 1, 0.001);
 check('候选筛选用注意锥（_aiNotice）',
-  /!this\._aiNotice\(b,o\.x,o\.y\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
+  /!R\._aiNotice\(b,o\.x,o\.y\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('注意保持窗 0.6s（避免边界转头抖）',
   /b\._noticeHold = 0\.6/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('未进光锥时转身对焦（suspect，不开火）',
@@ -3373,7 +3414,7 @@ const __t55 = JSON.parse(G(`JSON.stringify((()=>{
 
     /* 存档码：三个白名单 key + 一个伪造 key + 一段非 JSON */
     const bag={ app:"borderops", v:2, ver:CFG.version, data:{
-      "borderlands_web_save_v1": JSON.stringify({name:EV, weapons:[{name:EV}]}),
+      "borderops_save_v2": JSON.stringify({name:EV, weapons:[{name:EV}]}),
       "raid_stash_v2": JSON.stringify({weapons:[{name:EV}], gunVer:3}),
       "raid_auction_v1": JSON.stringify({listings:[{name:EV}]}),
       "evil_key": JSON.stringify({x:EV})
@@ -3385,11 +3426,11 @@ const __t55 = JSON.parse(G(`JSON.stringify((()=>{
     const imp=Save.importCode(code);
     const cap2={};
     Store.set=function(k,v){ cap2[k]=v; return true; };
-    const bag2={ app:"borderops", data:{ "borderlands_web_save_v1":"not-json" } };
+    const bag2={ app:"borderops", data:{ "borderops_save_v2":"not-json" } };
     const b2=_b64enc(JSON.stringify(bag2));
     const imp2=Save.importCode("BOPS1-"+_b64hash(b2)+"-"+b2);
     Store.set=oldSet;
-    const keys=["borderlands_web_save_v1","raid_stash_v2","raid_auction_v1"];
+    const keys=["borderops_save_v2","raid_stash_v2","raid_auction_v1"];
 
     return {
       escaped:es, plain,
@@ -3464,7 +3505,8 @@ check('提供存档文件文本导出', /exportFileText/.test(saveSrc) ? 1 : 0, 
 
 /* ② 弹药双向 */
 check('撤离把局内弹药并回仓库', /this\.stash\.ammo\[aid\]=\(this\.stash\.ammo\[aid\]\|\|0\)\+n/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('配装默认带 3 条（90 发）', /RAID_AMMO_STACK\*3/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('配装默认不带弹药（0 发）',
+  /: 0;\s*\n\s*UI\._raidAmmo\[cal\]=\{ id:cur\.id, n, cap \};/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
 /* ③ 黑市提价 */
 check('黑市 5~8 档 GP 价 45/85/160/300',
@@ -3769,170 +3811,836 @@ check('AI 开火也有声音（1.5km 内）',
   /SFX\.shoot\(sndKind, \{far:true\}\)/.test(raidSrc)?1:0,1,0.001);
 
 console.log('');
-console.log('=== 54. v0.37.0（合规改名 / B 站云存档 / 云房间）===');
+console.log('=== 56. v0.38.0（P0/P1 修复护栏：崩溃面 / 经济不变量 / 死字段契约）===');
 
-/* ① 商标合规：不得残留现实厂商商标、他人游戏名、现实装备代号 */
-const __allSrc = fs.readdirSync(SRC).filter(f=>f.endsWith('.js'))
-  .map(f=>fs.readFileSync(path.join(SRC,f),'utf8')).join('\n') + fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
-const BANNED = ['塔科夫','TARKOV','Tarkov','卡拉什尼科夫','赫克勒-科赫','FN 赫斯塔尔',
-  '莱茵金属','西格绍尔','北方工业','斯泰尔','以色列武器工业','图拉兵工厂','伊热夫斯克',
-  '莫洛特工厂','捷格加廖夫厂','Altyn','Vulkan','Fort Redut','AK-74','M4A1','HK 416','TOZ-106','Saiga-12'];
-const hitBanned = BANNED.filter(w=>__allSrc.indexOf(w)>=0);
-check('无现实厂商/游戏名残留（'+(hitBanned.join('、')||'全部已原创化')+'）', hitBanned.length, 0, 0.001);
+/* ① P0-1：_strafe 必须把 game 传下去（漏参会每帧 TypeError，被帧级 catch 吞成慢性病） */
+const __enemySrc = fs.readFileSync(path.join(SRC,'enemies.js'),'utf8');
+const __strafeSig = /_strafe\(tx,ty,sp,dt,game\)/.test(__enemySrc);
+const __strafeCalls = [...__enemySrc.matchAll(/this\._strafe\([^)]*\)/g)].map(m=>m[0]);
+const __strafeBad = __strafeCalls.filter(c=>!/,game\)$/.test(c));
+check('_strafe 签名带 game 且所有调用点都传了', (__strafeSig && __strafeBad.length===0)?1:0, 1, 0.001);
+check('_step 调用链不再可能拿到 undefined game',
+  /_step\(Math\.cos\(a\)\*sp, Math\.sin\(a\)\*sp, dt, game\)/.test(__enemySrc)?1:0, 1, 0.001);
 
-/* ② 枪型号全部是原创编号：P/S/G/R/D/L + 数字或短字母 */
-const __models = JSON.parse(G(`JSON.stringify((()=>{
-  const all=[]; for(const k of Object.keys(WEAPON_TYPES)) all.push(...WEAPON_TYPES[k].models, ...WEAPON_TYPES[k].named);
-  return all;
-})())`));
-const badModel = __models.filter(m=>!/^[PSGRDL]-[A-Z0-9]{1,4}$/.test(m));
-check('全部枪型号符合原创编号规则（P/S/G/R/D/L-####）', badModel.length, 0, 0.001);
-
-/* ③ 霰弹型号必须都在 SHOTGUN_MODELS 里（改名最容易漏这张表 → 弹片数会静默退回默认值） */
-const __sgMiss = JSON.parse(G(`JSON.stringify(
-  WEAPON_TYPES.shotgun.models.filter(m=>!SHOTGUN_MODELS[m])
-)`));
-check('霰弹型号与 SHOTGUN_MODELS 一一对应', __sgMiss.length, 0, 0.001);
-
-/* ④ Scav 池也必须是原创型号 */
-const __scavMiss = JSON.parse(G(`JSON.stringify(
-  Object.values(SCAV_GUN_MODELS).flat().filter(m=>!WEAPON_TYPES[Object.keys(SCAV_GUN_MODELS).find(k=>SCAV_GUN_MODELS[k].includes(m))].models.includes(m))
-)`));
-check('Scav 型号都在对应枪型的型号池内', __scavMiss.length, 0, 0.001);
-
-/* ⑤ Toy SDK：环境识别 + 预览页只读 + 全链路降级 */
-const __toy = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
-check('ToySdk 用 __TOY_META__.toy_id 判定环境', /__TOY_META__/.test(__toy) && /toy_id/.test(__toy) ?1:0,1,0.001);
-check('预览页只读（IS_PREVIEW 时不写云存档）',
-  /IS_PREVIEW/.test(__toy) && /state\.write\s*=\s*!IS_PREVIEW/.test(__toy) ?1:0,1,0.001);
-check('云存档写失败只降级不抛错',
-  /catch\(e\)\{[^}]*cloudFail\+\+/.test(__toy) && /debounceSave|setTimeout\(/.test(__toy) ?1:0,1,0.001);
-check('云 KV 只做大厅登记，不承担逐帧同步',
-  /sharedStorage/.test(__toy) && !/setInterval/.test(__toy) ?1:0,1,0.001);
-
-/* ⑥ 存档层：本地优先 + 云镜像 + 按 _ts 采纳 */
-check('RaidStash.save 先写本地再镜像云存档',
-  /const ok=Store\.setJSON\(this\.KEY, d\);[\s\S]{0,220}ToySdk\.save/.test(raidSrc) ?1:0,1,0.001);
-const __adopt = JSON.parse(G(`JSON.stringify((()=>{
-  const keepGet=Store.getJSON, keepSet=Store.setJSON;
-  Store.getJSON=()=>({weapons:[],_ts:100});
-  Store.setJSON=()=>true;
-  const fresh=RaidStash.adoptCloud(JSON.stringify({weapons:[],_ts:200}));
-  const stale=RaidStash.adoptCloud(JSON.stringify({weapons:[],_ts:50}));
-  const junk=RaidStash.adoptCloud('{"nope":1}');
-  Store.getJSON=keepGet; Store.setJSON=keepSet;
-  return { fresh, stale, junk };
-})())`));
-check('云端更新才覆盖本地（新→采纳 / 旧→忽略 / 坏档→拒绝）',
-  (__adopt.fresh===true && __adopt.stale===false && __adopt.junk===false)?1:0,1,0.001);
-check('index.html 在 store.js 之后加载 toy-sdk.js',
-  /store\.js[^\n]*\n[^\n]*toy-sdk\.js/.test(fs.readFileSync(path.join(ROOT,'index.html'),'utf8')) ?1:0,1,0.001);
-
-console.log('');
-console.log('=== 55. v0.37.1（Toy 排行榜：仓库卢布 / GP 币）===');
-
-const __rank = fs.readFileSync(path.join(SRC,'toy-rank.js'),'utf8');
-const __sdk  = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
-
-/* ① 两个榜位 + Float32 安全上限 */
-const __rk = JSON.parse(G(`JSON.stringify((()=>{
-  const keep={avail:ToySdk.rank.available};
-  ToySdk.rank.available=()=>true;
-  const out={
-    rub:ToyRank.BOARDS[0].id, gp:ToyRank.BOARDS[1].id,
-    max:ToySdk.RANK_MAX,
-    c1:ToySdk.rank.clamp(1e12), c2:ToySdk.rank.clamp(-5), c3:ToySdk.rank.clamp(1234.9),
-  };
-  ToySdk.rank.available=keep.avail;
+/* ② P0-2：赌博机经济不变量 —— 单件「回收价 < 成本」，且连期望都不赚 */
+const __gam = JSON.parse(G(`JSON.stringify((()=>{
+  const out={n:0,bad:0,sumCost:0,sumSell:0,refuse:0};
+  const keep=Shop.gambleQuote;
+  const pl={ weapons:[], gold:1e9, level:5, mayhem:0, mf:0,
+             buyWeapon(w){ this.weapons.push(w); return true; } };
+  const game={ player:pl, world:{ level:3 } };
+  for(let i=0;i<300;i++){
+    pl.weapons.length=0; pl.gold=1e9;
+    const r=Shop.gamble(game);
+    if(!r.ok){ out.refuse++; continue; }
+    const sell=Math.max(10, Math.floor(weaponPrice(r.weapon)*0.25));
+    out.n++; out.sumCost+=r.cost; out.sumSell+=sell;
+    if(!(r.cost>sell)) out.bad++;
+  }
   return out;
 })())`));
-check('官方榜位 1=仓库卢布 / 2=GP 币（平台编号 1~5）', (__rk.rub===1 && __rk.gp===2)?1:0, 1, 0.001);
-check('数值 clamp 到 Float32 安全整数上限 2^24-1',
-  (__rk.max===16777215 && __rk.c1===16777215 && __rk.c2===0 && __rk.c3===1234)?1:0, 1, 0.001);
+check('赌博机单件必然亏（回收价 < 成本，300 次抽样 0 例外）',
+  (__gam.n>0 && __gam.bad===0)?1:0, 1, 0.001);
+check('赌博机期望不赚（总回收 < 总成本）',
+  (__gam.sumSell < __gam.sumCost)?1:0, 1, 0.001);
 
-/* ② 预览页只读：canSubmit 必须把 IS_PREVIEW 挡掉 */
-check('预览页禁止上报（canSubmit 挡掉 IS_PREVIEW）',
-  /canSubmit\(\)\{[^}]*!IS_PREVIEW/.test(__sdk)?1:0, 1, 0.001);
+/* ③ P1：护盾 T10~T12 不再是死配置 */
+const __sh12 = JSON.parse(G(`JSON.stringify({
+  c9: shieldStats(9,0,[],[],[],0).capacity,
+  c12: shieldStats(12,0,[],[],[],0).capacity,
+  q12: Raid._shieldQuota.call({_ivUsed:{}}, {tier:12, uid:"x"}).max,
+})`));
+check('T12 护盾底材真正生效（容量 > T9）', (__sh12.c12 > __sh12.c9)?1:0, 1, 0.001);
+check('T12 破盾无敌配额为 4096（2^12）', __sh12.q12===4096?1:0, 1, 0.001);
 
-/* ③ 只在撤离成功处上报，且失败静默 */
-check('撤离成功才上报（_succeed 内调用 ToyRank.submit）',
-  /lossStreak=0;[\s\S]{0,400}ToyRank\.submit\(\)/.test(raidSrc)?1:0, 1, 0.001);
-check('上报失败静默（不 throw、不影响存档）',
-  /submit\(\)\{[\s\S]{0,400}catch\(e\)\{ return false; \}/.test(__rank)?1:0, 1, 0.001);
+check('_ivUsed 在每局启动时被重置（源码契约）',
+  /this\._ivUsed=\{\}/.test(raidSrc)?1:0, 1, 0.001);
 
-/* ④ 榜单数值来自仓库字段（creds / tokens） */
-check('榜值读的是仓库 creds / tokens',
-  /st\.creds/.test(__rank) && /st\.tokens/.test(__rank)?1:0, 1, 0.001);
+/* ⑤ P1：技能树里的每个加点字段都必须有消费点
+ *   v0.38.0 时这张表是手写的 4 个字段（maxShieldAdd / speedMul / abilityCDMul / elemMul），
+ *   于是第五个死字段 shieldRegenMul 就这么漏过去了 —— 手写清单永远追不上新增字段。
+ *   v0.39.0 改成**从 skills.js 里直接抽取 per 键名**再做全量扫描：新增字段忘了接线，这里就红。 */
+const __skillSrc = fs.readFileSync(path.join(SRC,'skills.js'),'utf8');
+const __skillKeys = new Set();
+for(const m of __skillSrc.matchAll(/per:\{([^}]*)\}/g))
+  for(const p of m[1].split(",")){ const k=p.split(":")[0].trim(); if(k) __skillKeys.add(k); }
+const __otherFiles = fs.readdirSync(SRC).filter(f=>f.endsWith(".js") && f!=="skills.js");
+const __dead = [...__skillKeys].sort().filter(k=>{
+  let n=0;
+  for(const f of __otherFiles){
+    const t=fs.readFileSync(path.join(SRC,f),'utf8');
+    n += (t.match(new RegExp("\\b"+k+"\\b","g"))||[]).length;
+  }
+  return n===0;
+});
+check('技能/职业被动字段全部接进结算（'+([...__skillKeys].length)+' 个字段，死字段：'+(__dead.join("、")||"无")+'）', __dead.length, 0, 0.001);
+/* 单独钉死本轮新增的那一个：泛化扫描只能证明「有人提到」，这里断言它真的乘进了充能速度 */
+check('shieldRegenMul 乘进护盾充能速度',
+  /\*\s*m\.shieldRegenMul/.test(fs.readFileSync(path.join(SRC,'player.js'),'utf8'))?1:0, 1, 0.001);
 
-/* ⑤ 非 Toy 环境完全静默：不建按钮、不弹提示 */
-const __noToy = JSON.parse(G(`JSON.stringify((()=>{
-  const keep=ToySdk.inToy; ToySdk.inToy=false;
-  const ok=ToyRank.available();
-  ToySdk.inToy=keep;
-  return { ok };
+/* ⑥ P1：AI 互殴 / 背景交火的尸体必须广播（否则联机 containers 下标错位） */
+check('两条 AI 尸体路径都走 _dropBotAndBroadcast',
+  (raidSrc.match(/_dropBotAndBroadcast\(/g)||[]).length >= 3?1:0, 1, 0.001);
+
+check('商店 buy 尊重 buyItem 的返回值（源码契约）',
+  /const paid = pl\.buyItem\(item, it\.price, cur\);\s*\n\s*if\(!paid\) return \{ ok:false/.test(fs.readFileSync(path.join(SRC,'shop.js'),'utf8'))?1:0, 1, 0.001);
+
+/* ⑦ v0.38.1（用户反馈）：物品栏里的防具不能再显示「拿在手上」
+ *   枪是「拿在手上」，护甲 / 头盔 / 护盾是「穿上 / 戴上 / 装上」——文案错会让人以为
+ *   点它只是拿起来。这里既断言种类映射存在，也断言旧的硬编码模板已经被replace掉。 */
+const __c3 = fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+check('物品栏防具按钮按种类给词（护甲/头盔/护盾）',
+  /armors:"穿上护甲",helmets:"戴上头盔",shields:"装上护盾"/.test(__c3)?1:0, 1, 0.001);
+check('物品栏不再把防具硬编码成「拿在手上」',
+  /data-equip="\$\{equip\}">拿在手上</.test(__c3)?0:1, 1, 0.001);
+
+/* ⑧ v0.38.1：阵亡结算的「丢失」清单必须覆盖背包里的护甲 / 护盾
+ *   lootA 曾由 _fail 生产却无人读取，背包护盾连数据都没带上 —— 生产端与消费端都要断言。 */
+const __rui = fs.readFileSync(path.join(SRC,'raid-ui.js'),'utf8');
+check('_fail 把背包护盾也带进丢失清单（lootS）',
+  /lootS:\(this\.inv\.shields\|\|\[\]\)\.filter/.test(__c3)?1:0, 1, 0.001);
+check('结算页渲染背包护甲（lootA 有消费点）',
+  /res\.lost\.lootA\|\|\[\]/.test(__rui)?1:0, 1, 0.001);
+check('结算页渲染背包护盾（lootS 有消费点）',
+  /res\.lost\.lootS\|\|\[\]/.test(__rui)?1:0, 1, 0.001);
+
+/* ---------------- 58. v0.39.0：狙击手 / 医疗兵 / 精英词条 / 契约 / 赎回 / 死亡回放 ---------------- */
+console.log('\n=== 58. v0.39.0（走位型敌人 / 精英词条 / 契约 / 赎回 / 死亡回放）===');
+
+/* ① 两种新精英必须真的进了 AI 表，且编成逻辑把它们放进常规 PMC */
+check('狙击手 / 医疗兵已登记进 RAID_ARCH',
+  (G('!!(RAID_ARCH.sniper && RAID_ARCH.medic)')?1:0), 1, 0.001);
+check('狙击手视距高于 PMC（超视距点名）',
+  G('RAID_ARCH.sniper.sense.sight > RAID_AI_SENSE.pmc.sight')?1:0, 1, 0.001);
+check('常规 PMC 里会编出狙击手 / 医疗兵',
+  /arch=spec;/.test(raidSrc) && /"_sniperTick"|_sniperTick\(/.test(raidSrc)?1:0, 1, 0.001);
+check('狙击手有 0.8s 激光预警窗口',
+  /RAID_SNIPER_AIM\s*=\s*0\.8/.test(fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8'))?1:0, 1, 0.001);
+check('医疗兵不给玩家回血（否则「先杀医疗兵」不成立）',
+  /if\(o===b \|\| !o\.alive \|\| o\.isPlayer \|\| o\.remote \|\| o\.ghost\) continue;/.test(fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8'))?1:0, 1, 0.001);
+
+/* ② 精英词条：五条词条的消费点都在（本轮最容易「写了没人读」的地方） */
+const __coreSrc = fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8');
+const __c2Src   = fs.readFileSync(path.join(SRC,'raid-core2.js'),'utf8');
+const __affixOk = {
+  affixDmgTaken: /target\.affixDmgTaken/.test(__c3),
+  affixJitter:   /b\.affixJitter/.test(__c2Src),
+  affixSummon:   /b\.affixSummon/.test(__c2Src),
+  speed:         /o\.speed=Math\.round/.test(__coreSrc),
+  maxHP:         /o\.maxHP=Math\.round/.test(__coreSrc),
+};
+const __affixDead = Object.keys(__affixOk).filter(k=>!__affixOk[k]);
+check('精英词条全部有消费点（死词条：'+(__affixDead.join("、")||"无")+'）', __affixDead.length, 0, 0.001);
+/* 行为断言：词条真的改写了属性，且 2 条时互不重复 */
+const __affixed = JSON.parse(G(`JSON.stringify((()=>{
+  const o={ isPlayer:false, name:"测试精锐", speed:100, maxHP:100, hp:100, cls:"pmc" };
+  Raid._applyEliteAffixes(o, 2);
+  return { n:(o.affixNames||[]).length, names:o.affixNames||[], speed:o.speed, hp:o.maxHP,
+           dmgTaken:o.affixDmgTaken||1, jitter:o.affixJitter||1, summon:!!o.affixSummon, name:o.name };
 })())`));
-check('非 Toy 环境 available()=false（按钮不出现）', __noToy.ok===false?1:0, 1, 0.001);
+check('精英词条：2 条且不重复（'+__affixed.names.join("/")+'）',
+  (__affixed.n===2 && new Set(__affixed.names).size===2)?1:0, 1, 0.001);
+check('精英词条至少改写了一项属性（不是空标记）',
+  (__affixed.speed!==100 || __affixed.hp!==100 || __affixed.dmgTaken!==1
+   || __affixed.jitter!==1 || __affixed.summon)?1:0, 1, 0.001);
+check('精英名字带词条标签（玩家看得见）', /\[/.test(__affixed.name)?1:0, 1, 0.001);
 
-/* ⑥ 合规：昵称只来自平台返回，绝无玩家输入框 */
-check('榜单不含玩家自建昵称输入（无 input/textarea）',
-  !/<(input|textarea)/i.test(__rank)?1:0, 1, 0.001);
-check('昵称做 HTML 转义后再插入',
-  /_esc\(r\.name\)/.test(__rank) && /&quot;/.test(__rank)?1:0, 1, 0.001);
+/* ③ 契约：三种完成条件都必须有引擎侧 hook，且发奖会真的落进仓库 */
+/* v0.40.0：契约扩到 6 种 —— 击杀类走 _onBotDeath，结算类走 _extractContractTicks */
+check('契约 6 种条件都有 hook（boss / elite / scav / extract / money / time）',
+  /_contractTick\(victim\.bounty\?"boss":\(victim\.smart\?"elite":\(victim\.cls==="scav"\?"scav":null\)\)/.test(__c3)
+  && /this\._extractContractTicks\(\)/.test(__c3)
+  && /this\._contractTick\("extract", n\)/.test(__coreSrc)
+  && /this\._contractTick\("money"/.test(__coreSrc)
+  && /this\._contractTick\("time"/.test(__coreSrc)?1:0, 1, 0.001);
+const __contract = JSON.parse(G(`JSON.stringify((()=>{
+  const now=Date.now();
+  const stash={ creds:0, tokens:0, weapons:[], parts:[], armors:[], helmets:[], shields:[], materials:[], keys:[] };
+  const offers=raidContractOffers(now);
+  const kinds=offers.map(o=>o.kind);
+  /* v0.42.0：offers[0] 可能是 need=1 的「猎杀」——第一次进度调用就完成，
+     后续断言会把「已完成」误判成「没累加」。固定选一条 need>1 的报价。 */
+  const c=offers.find(o=>o.need>1)||offers[0];
+  raidContractAccept(stash, c, now);
+  const active=!!raidContractActive(stash, now);
+  const step=raidContractProgress(stash, c.kind, 1);         // 还差一次
+  const mid={ progress:(stash.contract||{}).progress, done:step.done };
+  const fin=raidContractProgress(stash, c.kind, c.need);      // 收尾
+  return { n:offers.length, kinds, active, mid, done:fin.done,
+           grant:fin.grant?fin.grant.kind:"", cleared:!stash.contract,
+           got:stash.weapons.length+stash.parts.length+stash.armors.length+stash.helmets.length
+               +stash.materials.length+stash.keys.length+Object.keys(stash.ammo||{}).length
+               +((stash.creds||0)>0?1:0)+((stash.tokens||0)>0?1:0) };
+})())`));
+check('每日契约报价 3 条且类型不重复（'+__contract.kinds.join("/")+'）',
+  (__contract.n===3 && new Set(__contract.kinds).size===3)?1:0, 1, 0.001);
+check('接取后进入进行中状态', __contract.active?1:0, 1, 0.001);
+check('进度按次数累加（1/'+Math.max(1,__contract.mid.progress||1)+'）',
+  __contract.mid.done===false && __contract.mid.progress>=1?1:0, 1, 0.001);
+check('达成后发奖并清空契约（奖励类型 '+__contract.grant+'）',
+  (__contract.done && __contract.cleared && __contract.got>0)?1:0, 1, 0.001);
 
-/* ⑦ 列表有缓存，避免打爆平台 50 QPS */
-check('榜单列表 8s 内走缓存',
-  /8000/.test(__sdk) && /_cache/.test(__sdk)?1:0, 1, 0.001);
+/* ④ 阵亡装备赎回：24h 窗口 / 300% 价 / 扣钱后装备回仓 */
+const __bb = JSON.parse(G(`JSON.stringify((()=>{
+  const now=Date.now();
+  const stash={ creds:5000, weapons:[], armors:[], helmets:[], shields:[], parts:[] };
+  const it={ kind:"weapon", name:"待赎回测试枪", value:1000, uid:"bb1" };
+  const n=raidBuybackAdd(stash, [it], now);
+  const live=raidBuybackList(stash, now);
+  const price=live[0]?live[0].price:0;
+  const poor=raidBuybackBuy({ creds:10, weapons:[], armors:[], helmets:[], shields:[], buyback:stash.buyback }, 0, now);
+  const ok=raidBuybackBuy(stash, 0, now);
+  const expired=raidBuybackList({ buyback:[{ at:now-25*3600000, price:1, item:it }] }, now).length;
+  return { added:n, price, poorOk:!!poor.ok, okOk:!!ok.ok, creds:stash.creds,
+           got:stash.weapons.length, left:(stash.buyback||[]).length, expired };
+})())`));
+check('阵亡装备进赎回池且定价 300%（₽'+__bb.price+'）',
+  (__bb.added===1 && __bb.price===3000)?1:0, 1, 0.001);
+check('钱不够时拒绝赎回（不吞装备也不吞钱）', __bb.poorOk===false?1:0, 1, 0.001);
+check('赎回成功：扣钱 + 装备回仓 + 出池（余额 ₽'+__bb.creds+'）',
+  (__bb.okOk && __bb.creds===2000 && __bb.got===1 && __bb.left===0)?1:0, 1, 0.001);
+check('超过 24h 的待赎回项自动过期（剩余 '+__bb.expired+'）', __bb.expired===0?1:0, 1, 0.001);
+
+/* ⑤ 死亡回放：生产端与消费端都要在 */
+check('死亡回放生产端（_deathRecap 在致死链路里）',
+  /target\.deathRecap=this\._deathRecap\(/.test(__c3)?1:0, 1, 0.001);
+check('死亡回放消费端（结算页读 deathRecap）',
+  /Raid\.player\.deathRecap/.test(__rui)?1:0, 1, 0.001);
+const __recap = JSON.parse(G(`JSON.stringify(Raid._deathRecap(
+  { x:0, y:0, hitN:3, hitDmg:137 },
+  { name:"Slick", cls:"pmc", arch:null, bounty:false, x:42, y:0, affixNames:["迅猛"] },
+  { name:"AK-74N" }))`));
+check('死亡回放字段完整（'+__recap.dist+'m / '+__recap.hits+' 次 / -'+__recap.dmg+'）',
+  (__recap.name==="Slick" && __recap.dist===42 && __recap.hits===3 && __recap.dmg===137)?1:0, 1, 0.001);
+
+/* ---------------- 59. v0.40.0：冲锋枪手感 / 回收收购单 / 契约扩展 ---------------- */
+console.log('\n=== 59. v0.40.0（冲锋枪手感 / 回收收购单 / 契约扩展）===');
+
+/* ① 冲锋枪：移动散布惩罚下降、持枪移速上升，且负机动性词条不再把它拖成最慢的枪 */
+const __smg = JSON.parse(G(`JSON.stringify((()=>{
+  const still={ smg:moveSpreadMul("smg",0), rifle:moveSpreadMul("rifle",0) };
+  const runSmg=moveSpreadMul("smg",1), runRifle=moveSpreadMul("rifle",1);
+  const mv=(g)=>raidGunMoveMul({ gun:g });
+  return {
+    stillSmg:still.smg, runSmg, runRifle,
+    smgPlain:mv({ type:"smg" }),
+    smgBadRoll:mv({ type:"smg", moveMul:0.72 }),
+    riflePlain:mv({ type:"rifle" }),
+    sniper:mv({ type:"sniper" }),
+    smgCap:moveSpreadCap("smg"),
+  };
+})())`));
+check('冲锋枪跑动散布明显低于步枪（'+__smg.runSmg.toFixed(1)+' vs '+__smg.runRifle.toFixed(1)+' 倍）',
+  __smg.runSmg < __smg.runRifle*0.18 && __smg.runSmg > 1 ? 1 : 0, 1, 0.001);
+check('冲锋枪静止散布仍为 1（没被顺手改坏）', __smg.stillSmg===1?1:0, 1, 0.001);
+check('手持冲锋枪移速 ×1.10', Math.abs(__smg.smgPlain-1.10)<0.001, __smg.smgPlain.toFixed(2));
+check('负机动性词条不再让冲锋枪比步枪更慢（'+__smg.smgBadRoll.toFixed(2)+' vs '+__smg.riflePlain.toFixed(2)+'）',
+  __smg.smgBadRoll > __smg.riflePlain?1:0, 1, 0.001);
+check('狙击手移速惩罚保持不变（0.62，别误伤）', Math.abs(__smg.sniper-0.62)<0.001, __smg.sniper.toFixed(2));
+
+/* ② 回收超市：收购单 2~3 类、倍率 2~3、每类限量；不再是自由收购 */
+const __rec = JSON.parse(G(`JSON.stringify((()=>{
+  let bad=[], nMin=9, nMax=0, mulLo=9, mulHi=0, leftMax=0, cats={};
+  for(let i=0;i<300;i++){
+    const sh={ wants:undefined };
+    const st=Raid._shopStock("rec");
+    sh.wants=st.wants||[];
+    if(!sh.wants.length){ bad.push("empty"); continue; }
+    nMin=Math.min(nMin, sh.wants.length); nMax=Math.max(nMax, sh.wants.length);
+    const seen=new Set();
+    for(const w of sh.wants){
+      if(seen.has(w.cat)) bad.push("dup:"+w.cat);
+      seen.add(w.cat); cats[w.cat]=(cats[w.cat]||0)+1;
+      mulLo=Math.min(mulLo,w.mul); mulHi=Math.max(mulHi,w.mul);
+      leftMax=Math.max(leftMax,w.left);
+      if(w.left<=0 || w.left>w.total) bad.push("left:"+w.cat);
+      /* 收购单消失后 raidRecWant 必须返回 null（UI 靠它决定「收不收」） */
+      if(raidRecWant(sh, w.cat)!==w) bad.push("want:"+w.cat);
+    }
+    if(raidRecWant(sh,"_nope")) bad.push("ghost");
+  }
+  return { nMin, nMax, mulLo, mulHi, leftMax, badN:bad.length, bad:bad.slice(0,4), cats:Object.keys(cats) };
+})())`));
+check('回收收购单每局 2~3 类（实测 '+__rec.nMin+'~'+__rec.nMax+'，异常 '+__rec.badN+'）',
+  (__rec.nMin>=2 && __rec.nMax<=3 && __rec.badN===0)?1:0, 1, 0.001);
+check('收购倍率落在 2.0~3.0（实测 '+__rec.mulLo.toFixed(1)+'~'+__rec.mulHi.toFixed(1)+'）',
+  __rec.mulLo>=2.0 && __rec.mulHi<=3.0?1:0, 1, 0.001);
+check('每类都有件数上限（最大 '+__rec.leftMax+' 件）', __rec.leftMax>=1 && __rec.leftMax<=6?1:0, 1, 0.001);
+check('收购单覆盖多个品类（'+__rec.cats.join("/")+'）', __rec.cats.length>=4?1:0, 1, 0.001);
+const __rui2 = fs.readFileSync(path.join(SRC,'raid-ui2.js'),'utf8');
+check('回收面板不再走旧的 1.2× 自由收购价',
+  /raidFieldSellPrice\(/.test(__rui2)?0:1, 1, 0.001);
+check('回收超市不挂每日特价', /if\(kind!=="rec"\)\{[\s\S]{0,80}_fieldDailyDeal/.test(__rui2)?1:0, 1, 0.001);
+
+/* ③ 契约：6 种类型、显式奖励、完成即刷新、越做越难 */
+const __cx = JSON.parse(G(`JSON.stringify((()=>{
+  const kinds=Object.keys(RAID_CONTRACT_KINDS);
+  const o0=raidContractOffers(Date.now(), 0);
+  const o6=raidContractOffers(Date.now(), 6);
+  const ids0=o0.map(o=>o.id), ids6=o6.map(o=>o.id);
+  const sameSet = ids0.length===ids6.length && ids0.every(x=>ids6.indexOf(x)>=0);
+  const needUp = o0.map((o,i)=>o6[i].need>o.need);
+  const labels = o0.map(o=>o.reward && o.reward.label || "");
+  const noCashOut = labels.every(l=>l.indexOf("折")<0);
+  /* 完成一单：发奖 + contractDone+1 + 契约清空（下一次进大厅即是新的 3 条） */
+  const stash={ creds:0, tokens:0, weapons:[], parts:[], materials:[], keys:[], ammo:{},
+                armors:[], helmets:[], shields:[] };
+  raidContractAccept(stash, o0[0], Date.now());
+  const fin=raidContractProgress(stash, o0[0].kind, o0[0].need);
+  const after=raidContractOffers(Date.now(), stash.contractDone);
+  return { kinds, n0:o0.length, distinct:new Set(o0.map(o=>o.kind)).size,
+           refresh:!sameSet, needUpAll:needUp.every(Boolean), labels, noCashOut,
+           done:fin.done, doneCount:stash.contractDone, cleared:!stash.contract,
+           grantKind:fin.grant?fin.grant.kind:"", grantName:fin.grant?fin.grant.name:"",
+           afterIds:after.map(o=>o.id), beforeIds:ids0 };
+})())`));
+check('契约任务类型扩到 6 种（'+__cx.kinds.join('/')+'）', __cx.kinds.length>=6?1:0, 1, 0.001);
+check('每次报价 3 条且类型不重复（'+__cx.labels.join(' | ')+'）', (__cx.n0===3 && __cx.distinct===3)?1:0, 1, 0.001);
+check('奖励是写明的东西（无「集齐折现」）', (__cx.noCashOut && __cx.labels.every(l=>l.length>2))?1:0, 1, 0.001);
+check('完成一单后立刻换一批（做完即刷新）', __cx.refresh?1:0, 1, 0.001);
+check('越做越难：完成 6 单后需求全部上升', __cx.needUpAll?1:0, 1, 0.001);
+check('完成后发奖 + 完成数 +1 + 契约清空（'+__cx.grantKind+'：'+__cx.grantName+'）',
+  (__cx.done && __cx.doneCount===1 && __cx.cleared && __cx.grantName.length>0)?1:0, 1, 0.001);
+
+/* ④ v0.40.1（用户要求「契约奖励大幅减少，只有很难的契约才给高级货」）：
+ *   奖励按 1~6 档分池，低难度任务被**死死按在低档**（清扫/搜刮最高 3 档），
+ *   具名枪与 GP 币只出现在 6 档，而 6 档只有「猎杀指挥官」能摸到。 */
+const __rw = JSON.parse(G(`JSON.stringify((()=>{
+  const tiers={};
+  for(const k of ["scav","extract","elite","money","time","boss"]){
+    tiers[k]=[0,3,6,9,12,18].map(d=>raidContractRewardTier(k,d));
+  }
+  const sample=(rt,n)=>{
+    const types={}, creds=[], mats=[], tok=[];
+    for(let i=0;i<400;i++){
+      const r=raidContractRewardFor("boss", raidDealSeed("rw", i, rt), rt);
+      types[r.type]=(types[r.type]||0)+1;
+      if(r.type==="creds") creds.push(r.amount);
+      if(r.type==="material") mats.push(r.n);
+      if(r.type==="tokens") tok.push(r.n);
+    }
+    return { types:Object.keys(types), credsMax:creds.length?Math.max(...creds):0,
+             matMax:mats.length?Math.max(...mats):0, tokMax:tok.length?Math.max(...tok):0 };
+  };
+  return { tiers, t1:sample(1), t3:sample(3), t5:sample(5), t6:sample(6) };
+})())`));
+check('低难度任务奖励被封顶（scav '+__rw.tiers.scav.join("→")+'）',
+  (__rw.tiers.scav[5]<=3 && __rw.tiers.extract[5]<=3)?1:0, 1, 0.001);
+check('中难度封顶 5 档、只有指挥官能到 6 档（boss '+__rw.tiers.boss.join("→")+'）',
+  (__rw.tiers.elite[5]===5 && __rw.tiers.boss[5]===6)?1:0, 1, 0.001);
+check('1 档只给低阶材料 / 民用弹 / 少量卢布 / 低阶装备（'+__rw.t1.types.join("/")+'，卢布≤'+__rw.t1.credsMax+'，材料≤'+__rw.t1.matMax+'）',
+  (!__rw.t1.types.includes("uniqGun") && !__rw.t1.types.includes("uniqPart")
+   && !__rw.t1.types.includes("tokens") && !__rw.t1.types.includes("gun")
+   && __rw.t1.credsMax<=5000 && __rw.t1.matMax<=1)?1:0, 1, 0.001);
+check('3 档仍不给高级枪 / 具名 / GP（'+__rw.t3.types.join("/")+'）',
+  (!__rw.t3.types.includes("uniqGun") && !__rw.t3.types.includes("tokens")
+   && !__rw.t3.types.includes("gun") && __rw.t3.credsMax<=15000)?1:0, 1, 0.001);
+check('具名枪与 GP 币只在 6 档出现（5档 '+__rw.t5.types.join("/")+'｜6档 '+__rw.t6.types.join("/")+'）',
+  (!__rw.t5.types.includes("uniqGun") && !__rw.t5.types.includes("tokens")
+   && __rw.t6.types.includes("uniqGun") && __rw.t6.types.includes("tokens"))?1:0, 1, 0.001);
+check('6 档 GP 币数量克制（最多 '+__rw.t6.tokMax+' 枚）', __rw.t6.tokMax<=4?1:0, 1, 0.001);
+check('奖励数量整体收紧（任何档材料 ≤3 件，实测 '+__rw.t6.matMax+'）', __rw.t6.matMax<=3?1:0, 1, 0.001);
+
+/* ---------------- 60. v0.40.1：护甲「穿上又显示在背包」自愈 + 修理反馈 ---------------- */
+console.log('\n=== 60. v0.40.1（穿戴去重 / 修理入口与反馈）===');
+
+/* ① 自愈：已穿戴的防具不允许同时留在背包（同引用 / 同 uid 都算重复） */
+const __heal = JSON.parse(G(`JSON.stringify((()=>{
+  const mk=()=>({ weapons:[], armors:[], helmets:[], shields:[], parts:[], materials:[], keys:[], ammo:{} });
+  const R={ inv:mk(), carried:{ weapons:[], armor:null, helmet:null, shield:null } };
+  const A={ uid:"A1", kind:"armor", name:"甲A", tier:3 }, B={ uid:"B1", kind:"armor", name:"甲B", tier:4 };
+  R.carried.armor=A; R.inv.armors=[A, B];                 // A 既穿着又在背包（同引用）
+  const n1=Raid._invHealDupes.call(R);
+  const afterRef={ n:n1, bag:R.inv.armors.map(x=>x.name) };
+  const A2={ uid:"A1", kind:"armor", name:"甲A副本", tier:3 };
+  R.inv.armors=[A2];                                      // 同 uid 的另一个对象也算重复
+  const n2=Raid._invHealDupes.call(R);
+  const afterUid={ n:n2, bag:R.inv.armors.map(x=>x.name) };
+  const H={ uid:"H1", kind:"helmet", name:"盔" };
+  R.carried.helmet=H; R.inv.helmets=[H];
+  const n3=Raid._invHealDupes.call(R);
+  return { afterRef, afterUid, n3, helmetBag:R.inv.helmets.length };
+})())`));
+check('已穿戴护甲不再同时留在背包（同引用）',
+  (__heal.afterRef.n===1 && __heal.afterRef.bag.join()==="甲B")?1:0, 1, 0.001);
+check('同 uid 的重复件也被清掉（不是只比引用）',
+  (__heal.afterUid.n===1 && __heal.afterUid.bag.length===0)?1:0, 1, 0.001);
+check('头盔同样自愈（背包剩 '+__heal.helmetBag+' 件）', (__heal.n3===1 && __heal.helmetBag===0)?1:0, 1, 0.001);
+check('背包护甲 / 头盔行显示耐久百分比（同款两件可区分）',
+  /耐久 \$\{Math\.round\(raidDurOf\(a\)\*100\)\}%/.test(__c3)
+  && /耐久 \$\{Math\.round\(raidDurOf\(h\)\*100\)\}%/.test(__c3)?1:0, 1, 0.001);
+
+/* ② 修理：入口、反馈、以及 UI.game 这个「从来没被赋值过」的坑 */
+check('进大厅时绑定 UI.game（否则所有 toast 都是静默）',
+  /if\(typeof game!=="undefined" && game\) UI\.game=game;/.test(fs.readFileSync(path.join(SRC,'raid-ui.js'),'utf8'))?1:0, 1, 0.001);
+check('仓库有「全部修理」入口',
+  /id="btn-stash-repair-all"/.test(__rui2) && /repairAllCost/.test(__rui2)?1:0, 1, 0.001);
+check('修理结果在面板内可见（不依赖 game.toast）',
+  /UI\._stashMsg="已修理/.test(__rui2) && /UI\._stashMsg="卢布不足/.test(__rui2)?1:0, 1, 0.001);
+check('满耐久的装备显示「耐久已满」而不是消失',
+  (__rui2.match(/耐久已满/g)||[]).length>=2?1:0, 1, 0.001);
+const __repair = JSON.parse(G(`JSON.stringify((()=>{
+  const low={ kind:"armor", value:10000, dur:0.5 };
+  const full={ kind:"armor", value:10000, dur:1 };
+  return { low:raidRepairCost(low), full:raidRepairCost(full) };
+})())`));
+check('修理费随耐久缺口变化（半损 ₽'+__repair.low+'，满耐久 ₽'+__repair.full+'）',
+  (__repair.low>0 && __repair.full===0)?1:0, 1, 0.001);
+
+/* ⑤ v0.40.2：作品集 / 社交分享的元信息必须齐（缺了在这些站上就是空白卡片）。
+ *   deepdemos、DS-Games 这类 AI 作品库靠 og:* 与 description 抓标题与缩略图。 */
+const __idx = fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+const __ogImg = (__idx.match(/<meta property="og:image" content="([^"]+)"/)||[])[1] || "";
+check('首页有 og:title / og:description / og:image（'+__ogImg+'）',
+  (/<meta property="og:title"/.test(__idx) && /<meta property="og:description"/.test(__idx) && !!__ogImg)?1:0, 1, 0.001);
+check('og:image 指向的文件真实存在（'+__ogImg+'）',
+  (!!__ogImg && fs.existsSync(path.join(ROOT, __ogImg)))?1:0, 1, 0.001);
+check('首页有 meta description（作品库列表会直接用它当简介）',
+  /<meta name="description" content="[^"]{20,}"/.test(__idx)?1:0, 1, 0.001);
+
+
+
+/* ---------------- 61. v0.40.3：空投降品质 / 守卫小队 / AI 抢空投 ---------------- */
+console.log('\n=== 61. v0.40.3（空投：降品质 / 守卫小队 / AI 争抢）===');
+
+/* ① 品质：III 级箱出货，明显低于原来的 V 级军火箱（T7 保底） */
+const __ad = JSON.parse(G(`JSON.stringify((()=>{
+  const tiers=(lv)=>{
+    const t=[];
+    for(let i=0;i<300;i++){
+      const it=Raid._rollVaultLoot(lv, 6000, 6000);
+      if(!it) continue;
+      const tt = (it.tier!==undefined) ? it.tier : (it.qTier!==undefined ? it.qTier : null);
+      if(tt!==null) t.push(tt);
+    }
+    t.sort((a,b)=>a-b);
+    const hi=t.filter(x=>x>=7).length;
+    return { n:t.length, min:t[0], max:t[t.length-1],
+             hi:Math.round(hi/Math.max(1,t.length)*100),
+             avg:+(t.reduce((a,b)=>a+b,0)/Math.max(1,t.length)).toFixed(2) };
+  };
+  return { lv3:tiers(RAID_AIRDROP_VAULT_LV), lv5:tiers(5), consts:{
+    lv:RAID_AIRDROP_VAULT_LV, items:RAID_AIRDROP_ITEMS, guards:RAID_AIRDROP_GUARDS } };
+})())`));
+check('空投用 III 级箱（RAID_AIRDROP_VAULT_LV='+__ad.consts.lv+'）', __ad.consts.lv===3?1:0, 1, 0.001);
+check('III 级箱平均品质明显低于 V 级军火箱（'+__ad.lv3.avg+' vs '+__ad.lv5.avg+'）',
+  (__ad.lv3.avg < __ad.lv5.avg - 1)?1:0, 1, 0.001);
+check('III 级箱出现 T7+ 的比例 ≤5%（实测 '+__ad.lv3.hi+'%，V 级为 '+__ad.lv5.hi+'%）',
+  (__ad.lv3.hi<=5 && __ad.lv3.hi<=__ad.lv5.hi)?1:0, 1, 0.001);
+check('空投件数仍为 '+__ad.consts.items+' 件（价值靠守卫与争抢体现，不是堆品质）', __ad.consts.items===3?1:0, 1, 0.001);
+
+/* ② 守卫小队：落空投即生成 2~3 名守卫，绕箱站位、同队标记、巡逻锚点为空投 */
+const __guard = JSON.parse(G(`JSON.stringify((()=>{
+  const before = Raid.ops.length;
+  const poi = { id:"probe-poi", drop:[6000,6000], name:"测试空投点" };
+  raidAirdropSpawn(Raid, poi, ()=>0.5);
+  const added = Raid.ops.slice(before);
+  const drop = Raid.airdrops[Raid.airdrops.length-1];
+  const dists = added.map(o=>Math.round(M.dist(o.x,o.y,drop.x,drop.y)));
+  return {
+    n: added.length,
+    guards: added.map(o=>({
+      name:o.name, squad:o.squadId, hasGuard:!!o.guardAt, smart:!!o.smart,
+      gun:!!o.gun, armor:o.armorTier, hp:o.hp, color:o.color,
+      d:Math.round(M.dist(o.x,o.y,drop.x,drop.y)),
+    })),
+    maxD: Math.max(...dists), minD: Math.min(...dists),
+    sameSquad: added.every(o=>o.squadId===added[0].squadId),
+    anchored: added.every(o=>o.guardAt && Math.abs(o.guardAt.x-drop.x)<1 && Math.abs(o.guardAt.y-drop.y)<1),
+    containerAS: Raid.containers.some(c=>c.airdrop && Math.abs(c.x-drop.x)<1 && Math.abs(c.y-drop.y)<1),
+  };
+})())`));
+check('落空投就带出守卫小队（'+__guard.n+' 人，配置 '+__guard.n+'∈[2,3]）',
+  (__guard.n>=2 && __guard.n<=3)?1:0, 1, 0.001);
+check('守卫绕空投落位（'+__guard.minD+'~'+__guard.maxD+'px，都在 200px 内）',
+  (__guard.minD>=40 && __guard.maxD<=200)?1:0, 1, 0.001);
+check('守卫带枪带甲、同队标记、巡逻锚点＝空投点',
+  (__guard.guards.every(g=>g.gun) && __guard.guards.every(g=>g.armor>=2)
+   && __guard.sameSquad && __guard.anchored)?1:0, 1, 0.001);
+check('空投容器与 airdrops 记录同时生成', __guard.containerAS?1:0, 1, 0.001);
+
+/* ③ AI 抢空投：权重 + 产出分支 + 守卫不吃自家那箱 */
+check('AI 搜刮时给空投最高权重（eff×0.30）',
+  /if\(c\.airdrop\) eff = /.test(raidSrc) && /eff\*0\.30/.test(raidSrc)?1:0, 1, 0.001);
+check('守卫不抢自己守的空投（否则玩家到场永远空箱）',
+  /b\.guardAt && M\.dist2\(b\.guardAt\.x,b\.guardAt\.y,c\.x,c\.y\)<400\*400/.test(raidSrc)?1:0, 1, 0.001);
+check('AI 开空投有自己的产出分支（不再当普通武器箱）',
+  /if\(c\.airdrop\)\{[\s\S]{0,200}_rollVaultLoot\(RAID_AIRDROP_VAULT_LV-1\)/.test(raidSrc)?1:0, 1, 0.001);
+check('守卫不会被「战术角色」改造顶掉（狙击手/医疗兵只从普通 PMC 里挑）',
+  /!o\.arch && !o\.guardAt && o\.cls==="pmc"/.test(raidSrc)?1:0, 1, 0.001);
+
+/* ④ 行为：守卫在场时，玩家离箱子越近越容易被拦住（守卫会锁定玩家当目标） */
+const __engage = JSON.parse(G(`JSON.stringify((()=>{
+  const R = Raid;
+  const g = R.ops.find(o=>o.guardAt);
+  if(!g) return { skip:true };
+  // 把玩家摆到守卫正前方 120px，看索敌能否锁定（模拟"走到空投前被拦"）
+  g.angle = Math.atan2(g.guardAt.y-g.y, g.guardAt.x-g.x);   // 守卫面朝空投
+  R.player.x = g.x + Math.cos(g.angle)*Math.min(150, Math.max(60, M.dist(g.x,g.y,g.guardAt.x,g.guardAt.y)+60));
+  R.player.y = g.y + Math.sin(g.angle)*Math.min(150, Math.max(60, M.dist(g.x,g.y,g.guardAt.x,g.guardAt.y)+60));
+  const lit = raidAiLit(R, g, R.player.x, R.player.y);
+  const los = R._los(g.x, g.y, R.player.x, R.player.y);
+  return { skip:false, sight:raidAISense(g).sight, lit, los,
+           d:Math.round(M.dist(g.x,g.y,R.player.x,R.player.y)) };
+})())`));
+if (!__engage.skip) {
+  check('守卫视距足够覆盖空投周边（'+__engage.sight+'px）',
+    __engage.sight >= 400?1:0, 1, 0.001);
+  check('空投前的玩家能被守卫看见（lit='+__engage.lit+'，距离 '+__engage.d+'px）',
+    (__engage.lit===true || __engage.los===true)?1:0, 1, 0.001);
+}
+
+/* ---------------- 62. v0.41.0：AI 索敌黏性 / 二阶转向 / 打击感 ---------------- */
+console.log('\n=== 62. v0.41.0（AI 索敌黏性 / 二阶转向 / 弹药默认 / 打击感）===');
+
+/* ① 目标选举：黏性续锁 —— 玩家与更近的 AI 同时在候选里，目标不能逐帧来回切 */
+const __pick = JSON.parse(G(`JSON.stringify((()=>{
+  const mk=()=>{
+    const P={ x:600, y:0, alive:true, isPlayer:true, r:14 };
+    const A={ x:150, y:0, alive:true, cls:"scav", r:14 };
+    const b={ x:0, y:0, angle:0, alive:true, cls:"pmc", gun:{}, r:14, _seenHold:0.6,
+              lastSeen:{x:600,y:0,t:3} };
+    const R={ player:P, ops:[P,b,A], online:false,
+              _aiNotice:()=>true, _los:()=>true };
+    b._tgt=P;
+    return {R,b,P,A};
+  };
+  // 正常 60 帧：目标应始终是玩家
+  const f1=mk(); const seq=[];
+  for(let i=0;i<60;i++){ const r=raidAiPickTarget(f1.R,f1.b,raidAISense(f1.b)); seq.push(r.tgt===f1.P?"P":"A"); }
+  const switches=seq.reduce((n,v,i)=>n+((i&&v!==seq[i-1])?1:0),0);
+
+  // 注意锥 / 视线逐帧翻转（模拟光锥边缘）：目标仍应保持玩家
+  const f2=mk(); let flip=0, kept=0;
+  for(let i=0;i<60;i++){
+    const on=(i%2===0);
+    f2.R._aiNotice=()=>on; f2.R._los=()=>on;
+    const r=raidAiPickTarget(f2.R,f2.b,raidAISense(f2.b));
+    if(r.tgt===f2.P) kept++;
+    else flip++;
+  }
+
+  // 玩家死亡 → 目标应正常切到最近的 AI
+  const f3=mk(); f3.P.alive=false;
+  const after=raidAiPickTarget(f3.R,f3.b,raidAISense(f3.b));
+
+  // 玩家在视距外（2000px > sight）→ 不该被选中（旧版 d 是加权分数，会误判「在视距内」）
+  const f4=mk(); f4.P.x=2000;
+  const far=raidAiPickTarget(f4.R,f4.b,raidAISense(f4.b));
+
+  return { switches, kept, flip, afterDead:(after.tgt===f3.A), farPicked:(far.tgt===f4.P),
+           sight:raidAISense(f1.b).sight };
+})())`));
+check('AI 目标黏性：60 帧内不换目标（实测切换 '+__pick.switches+' 次）',
+  __pick.switches===0?1:0, 1, 0.001);
+check('注意锥/视线逐帧翻转时仍锁着玩家（保持 '+__pick.kept+'/60 帧）',
+  __pick.kept>=54?1:0, 1, 0.001);
+check('玩家阵亡后目标正常切到最近的 AI', __pick.afterDead?1:0, 1, 0.001);
+check('视距外的玩家不会被选中（sight='+__pick.sight+'px，玩家 2000px）',
+  __pick.farPicked?0:1, 1, 0.001);
+
+/* ② 真实距离：目标选举后 d 必须是欧氏距离，不能是带优先级的加权分 */
+check('目标距离用真实欧氏距离（不再拿加权分当距离）',
+  /const d = M\.dist\(b\.x, b\.y, tgt\.x, tgt\.y\);/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('目标选举外移到 raid-ai.js（含受击锁定 + 续锁）',
+  /function raidAiPickTarget\(R, b, sense\)/.test(raidSrc)
+  && /const known = sticky &&/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('帧初统一快照位置（多 AI 抢同一目标时速度不再算成 0）',
+  /function raidAiSnapshot\(R\)/.test(raidSrc) && /raidAiSnapshot\(this\);/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('engage 分支不再逐帧改写 tgt._px',
+  /tgt\._px=tgt\.x/.test(raidSrc) ? 0 : 1, 1, 0.001);
+
+/* ③ 二阶转向：起步角速度从 0 加速，不是「一上来就满速」 */
+const __turn = JSON.parse(G(`JSON.stringify((()=>{
+  const b={ x:0,y:0,angle:0 };
+  const vs=[];
+  for(let i=0;i<10;i++){
+    Raid._face(b, 1.2, 0.26, 1/60, 7.5);
+    vs.push(Math.abs(+(b._angVel||0).toFixed(4)));
+  }
+  // 收尾：目标角已经很近时角速度应回落
+  const b2={ x:0,y:0,angle:0, _angVel:7 };
+  Raid._face(b2, 0.02, 0.26, 1/60, 7.5);
+  return { vs, first:vs[0], peak:Math.max(...vs), slow:Math.abs(b2._angVel) };
+})())`));
+check('二阶转向：首帧角速度从小值起步（'+__turn.first.toFixed(3)+' rad/s）',
+  (__turn.first>0 && __turn.first < __turn.peak*0.6)?1:0, 1, 0.001);
+check('二阶转向：角速度会累计到 peak '+__turn.peak.toFixed(2)+' rad/s 且不超上限',
+  (__turn.peak>0.5 && __turn.peak<=7.6)?1:0, 1, 0.001);
+check('二阶转向：临到目标角会减速（'+__turn.slow.toFixed(3)+' rad/s）',
+  __turn.slow < 7?1:0, 1, 0.001);
+
+/* ④ 摄像机：帧率无关 + 瞬移吸附 */
+check('摄像机跟随帧率无关（pow 换算）+ 瞬移吸附',
+  /const k=1-Math\.pow\(1-0\.2, Math\.min\(4, dts\*60\)\)/.test(raidSrc)
+  && /Math\.abs\(tx-this\.camera\.x\)>600/.test(raidSrc) ? 1 : 0, 1, 0.001);
+
+/* ⑤ 打击感：震屏 / 受击白闪 / 方向性火花 / AI 枪口火光 / 受击方向弧 */
+const __fx = JSON.parse(G(`JSON.stringify((()=>{
+  const saveP=Raid.particles;
+  const take=(ang)=>{
+    const fk={ particles:[] };
+    if(ang===undefined) __realHit.call(fk,0,0,"#fff");
+    else __realHit.call(fk,0,0,"#fff",ang);
+    const out=fk.particles.map(q=>Math.atan2(q.vy,q.vx));
+    const n=fk.particles.length;
+    const back=fk.particles.filter(q=>q.vx<0).length;
+    return { n, out, back };
+  };
+  const plain=take(undefined);
+  let mn=9, mx=-9;
+  for(const x of plain.out){ if(x<mn)mn=x; if(x>mx)mx=x; }
+  const spreadAll=+(mx-mn).toFixed(2);
+  /* v0.41.2：原来用「6 颗的 max-min 跨度 > 3 rad」判断均布 —— 这是抛硬币：
+     角度落在 ±π 接缝两侧时 atan2 会把实际很小的夹角算成大跨度，反向也会误判，
+     实测约 1/5 概率红。改成统计不变量：抽 40 轮（240 颗），8 个扇区必须全覆盖。
+     覆盖 8/8 在均匀分布下的漏判概率可忽略，且不依赖具体种子。 */
+  const oct=new Set();
+  for(let i=0;i<40;i++) for(const a of take(undefined).out){
+    oct.add(Math.floor(((a+Math.PI)/(2*Math.PI))*8)%8);
+  }
+  const dir=take(0);
+  const fk3={ shake:0 };
+  Raid.shakeAdd.call(fk3, 999);
+  const cap=fk3.shake;
+  const R2={ shake:8, player:{x:0,y:0}, camera:{x:0,y:0}, spectate:false };
+  Raid._updateCamera.call(R2, { view:{w:1000,h:700}, zoom:1, camera:{} }, 0.5);
+  return { n1:plain.n, spreadAll, oct:oct.size, back:dir.back, total:dir.n, cap, decayed:+R2.shake.toFixed(2) };
+})())`));
+check('命中火花每次 6 颗（实测 '+__fx.n1+' 颗）', __fx.n1===6?1:0, 1, 0.001);
+check('命中火花无方向时覆盖全 360°（240 颗覆盖 '+__fx.oct+'/8 扇区）',
+  __fx.oct===8?1:0, 1, 0.001);
+check('命中火花带方向时按反弹锥散开（'+__fx.back+'/'+__fx.total+' 颗朝来向反侧）',
+  __fx.back>=5?1:0, 1, 0.001);
+check('震屏有上限（999 → '+__fx.cap+'px）', (__fx.cap>0 && __fx.cap<=10)?1:0, 1, 0.001);
+check('震屏按 dt 衰减（0.5s 后剩 '+__fx.decayed+'px）', __fx.decayed<8?1:0, 1, 0.001);
+check('受击白闪 0.14s（_hitT 写入 + 衰减）',
+  /target\._hitT=0\.14;/.test(raidSrc) && /if\(o\._hitT>0\) o\._hitT=Math\.max\(0,o\._hitT-dt\);/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('AI 开火有枪口火光（muzzleT 驱动）',
+  /if\(!o\.isPlayer && !o\.remote && \(o\.muzzleT\|\|0\)>0 && o\.gun\)\{/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('HUD 有受击方向弧 + 低血量脉冲暗角',
+  /R\._hurtDir!=null\)\{/.test(raidSrc) && /rgba\(150,12,12,/.test(raidSrc) ? 1 : 0, 1, 0.001);
+check('世界层震屏（HUD 不跟着抖）',
+  /const _shk=R\.shake\|\|0;/.test(raidSrc) ? 1 : 0, 1, 0.001);
+
+/* ⑥ 弹药默认一发不带 */
+const __ammo0 = JSON.parse(G(`JSON.stringify((()=>{
+  const st=RaidStash.load ? RaidStash.load() : { ammo:{} };
+  return { keys:Object.keys(st.ammo||{}).length };
+})())`));
+check('弹药默认全不带（大厅页脚有红字提醒）',
+  (/Math\.max\(0, Math\.min\(sel\.n\|0, cap\)\) : 0;/.test(raidSrc)
+   && /未携带弹药：进图后枪里没有弹匣/.test(raidSrc)) ? 1 : 0, 1, 0.001);
 
 console.log('');
-console.log('=== 56. v0.37.2（B站账号授权 + 官方云存档）===');
+console.log('=== 63. v0.41.1（配置可追溯：静态命名空间不得有死键）===');
 
-/* 起因：上一版按 toy-host.js 猜 API，写成 toy.storage.* / toy.rank.*；
-   官方文档（2026-11-17）真实接口是 getCloudStorage / setCloudStorage /
-   getUserProfile / submitScore(1~5)。本组把「按官方接口接线」钉成护栏。 */
-const __sdk37  = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
-const __acct37 = fs.readFileSync(path.join(SRC,'toy-account.js'),'utf8');
-const __html37 = fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+/* 起因：CFG.player.baseHP/baseShield/hpRegen 与 CFG.level.baseXP/xpGrowth 从定义起
+   就没人读过，而且与实际数值矛盾（血量来自 CLASSES，曲线写在 player.xpNeeded 里）。
+   玩家改配置完全无效，却看不出来。这条护栏把「配置里有的键必须有人读」变成机器可查。
+   只审**静态访问**的命名空间：其键在代码中以 .key / 'key' 出现；
+   靠 for..in、Object.keys 动态遍历的命名空间（ELEMENTS、RARITIES、枪型表等）不在此列。 */
+const CFG_SRC = fs.readFileSync(path.join(SRC,'config.js'),'utf8');
+const CODE_ALL = fs.readdirSync(SRC)
+  .filter(f => f.endsWith('.js') && f !== 'config.js')
+  .map(f => fs.readFileSync(path.join(SRC,f),'utf8')).join('\n');
 
-check('云存档走官方 get/setCloudStorage',
-  (/getCloudStorage/.test(__sdk37) && /setCloudStorage/.test(__sdk37))?1:0, 1, 0.001);
-check('不再调用猜测的 toy.storage / toy.rank 形状',
-  (!/W\.toy\.storage/.test(__sdk37) && !/W\.toy\.rank\[/.test(__sdk37))?1:0, 1, 0.001);
-check('直连官方 SDK 地址（仅 Toy 环境动态加载）',
-  /s1\.hdslb\.com\/bfs\/seed\/toy\/app\/sdk\/toy-sdk\.js/.test(__sdk37)?1:0, 1, 0.001);
+function deadKeysInNamespace(ns){
+  const re = new RegExp('\\n  ' + ns + ':\\s*\\{([\\s\\S]*?)\\n  \\},');
+  const m = CFG_SRC.match(re);
+  if(!m) return null;
+  const keys = [...new Set([...m[1].matchAll(/\\n\\s{2,6}(\\w+)\\s*:/g)].map(x=>x[1]))];
+  const dead = keys.filter(k =>
+    !CODE_ALL.includes('.'+k) && !CODE_ALL.includes("'"+k+"'") && !CODE_ALL.includes('"'+k+'"'));
+  return { keys: keys.length, dead };
+}
 
-const __chunk = Number((__sdk37.match(/const CHUNK_BYTES = (\d+)/)||[])[1]);
-const __max   = Number((__sdk37.match(/const MAX_CHUNKS = (\d+)/)||[])[1]);
-check('分片遵守 1024B/value 与 128 key 上限（' + __chunk + 'B × ' + __max + '片）',
-  (__chunk>0 && __chunk<=1024 && __max>0 && __max+1<128)?1:0, 1, 0.001);
-check('一次批量写入，不逐 key 循环请求',
-  /setCloudStorage\(items\)/.test(__sdk37)?1:0, 1, 0.001);
-check('命中 307044 退避重试（不立即重试）',
-  (/isRateLimit/.test(__sdk37) && /Math\.pow\(2,retry\+\+\)/.test(__sdk37))?1:0, 1, 0.001);
-check('云存档失败只降级、不影响游戏',
-  (/state\.cloudFail\+\+/.test(__sdk37) && /return false;/.test(__sdk37))?1:0, 1, 0.001);
+const STATIC_NS = ['player', 'level', 'gamble', 'gear', 'nades'];
+let deadTotal = 0;
+const deadDetail = [];
+for(const ns of STATIC_NS){
+  const r = deadKeysInNamespace(ns);
+  if(!r) { deadDetail.push(ns+'(未找到)'); deadTotal++; continue; }
+  if(r.dead.length){ deadTotal += r.dead.length; deadDetail.push(ns+': '+r.dead.join('/')); }
+}
+check('静态配置命名空间无死键（' + (deadDetail.join('；')||'0 个') + '）', deadTotal, 0, 0.001);
 
-check('登录由用户点击直接调用（调用前无 await）',
-  (/const p=ToySdk\.account\.login\(\);/.test(__acct37) &&
-   /login\(\)\{[\s\S]{0,260}W\.toy\.getUserProfile\(\)/.test(__sdk37))?1:0, 1, 0.001);
-check('不自建昵称/头像输入框（平台明令禁止）',
-  !/<(input|textarea)/i.test(__acct37)?1:0, 1, 0.001);
-/* 注释里解释「不写 localStorage / 不收集 UID」本身包含这些词，先剥注释再查代码 */
-const __acctCode = __acct37.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/gm,'');
-check('账号数据不写 localStorage、不收集 UID',
-  (!/localStorage/.test(__acctCode) && !/\buid\s*[:=]/i.test(__acctCode) && !/\.uid\b/i.test(__acctCode))?1:0, 1, 0.001);
-check('账号入口只装到 Toy 页面（本地/GitHub 静默）',
-  /if\(!this\.available\(\) \|\| document\.getElementById\("toy-account-btn"\)\) return/.test(__acct37)?1:0, 1, 0.001);
-check('账号脚本已引入页面', /src\/toy-account\.js\?v=/.test(__html37)?1:0, 1, 0.001);
+/* 反向：经验曲线必须读配置，不许再出现硬编码系数 */
+const playerSrc = fs.readFileSync(path.join(SRC,'player.js'),'utf8');
+check('经验曲线读 CFG.level（无 55/45/1.5 字面量）',
+  /L\.baseXP\*Math\.pow\(lv,L\.xpExp\)\+L\.xpLinear\*lv/.test(playerSrc)
+  && !/55\*Math\.pow\(lv,1\.5\)/.test(playerSrc) ? 1 : 0, 1, 0.001);
 
-check('SDK 就绪后重跑能力探测（否则云存档永远只读）',
-  /state\.probed=false; probe\(\)/.test(__sdk37)?1:0, 1, 0.001);
-/* v0.37.3：游戏 iframe 没有 __TOY_META__，只认它会导致按钮和 SDK 都不启动 */
-check('Toy 环境判定带路径兜底（游戏 iframe 无 __TOY_META__）',
-  (/TOY_PATH/.test(__sdk37) && /HOST_IS_TOY/.test(__sdk37) &&
-   /toyId = \(META/.test(__sdk37))?1:0, 1, 0.001);
-check('官方 SDK 就绪后再挂按钮（避免入口消失）',
-  (/ensureSdk\(\)\.then\(boot\)/.test(__acct37) &&
-   /ensureSdk\(\)\.then\(boot\)/.test(fs.readFileSync(path.join(SRC,'toy-rank.js'),'utf8')))?1:0, 1, 0.001);
+console.log('');
+console.log('=== 64. v0.41.2（VibeGame 剩余两条规则：重复定义 / HUD 相对定位）===');
+
+/* 起因：这两条原来被标成「只能人判」。其实都可以拆成「硬违规」与「待确认」两半：
+ *   规则 A：跨命名空间**同名同值** = 复制粘贴，应提成单一来源 → 可硬拦；
+ *           同名**异值** = 可能是不同概念（每个职业的 hp 本就不同）→ 只报告。
+ *   规则 B：HUD 选择器带定位属性时，必须锚定视口（right/bottom）或 env(safe-area)；
+ *           用 left/top 钉死像素在换屏尺寸时必漂 → 可硬拦。
+ * 判据复用 tools/review_check.cjs，避免两处逻辑各自漂移。 */
+const __rc = require('./tools/review_check.cjs');
+const __dup = __rc.scanDuplicateConstants();
+const __hud = __rc.scanHudPositioning();
+
+check('无跨命名空间同名同值定义（重复定义 ' + __dup.sameValue.length + ' 个）',
+  __dup.sameValue.length, 0, 0.001);
+check('HUD 定位全部锚定视口/安全区（钉死 ' + __hud.pinned.length + ' 个）',
+  __hud.pinned.length, 0, 0.001);
+check('HUD 锚定规则仍被识别（防止选择器改名导致检查空转）',
+  __hud.anchored >= 10 ? 1 : 0, 1, 0.001);
+
+console.log('');
+console.log('=== 65. v0.42.0（角色/枪械/地图美术升级 + Boss 高级枪掉率下调）===');
+
+const __art37 = fs.readFileSync(path.join(SRC,'raid-art.js'),'utf8');
+const __rd37  = fs.readFileSync(path.join(SRC,'raid-render.js'),'utf8');
+const __wp37  = fs.readFileSync(path.join(SRC,'weapons.js'),'utf8');
+const __c3g   = fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+const __d37   = fs.readFileSync(path.join(SRC,'raid-data.js'),'utf8');
+
+check('俯视角色由 RaidArt.operator 绘制（腿/躯干/头盔/护目镜/双手）',
+  /RaidArt\.operator\(ctx, o, r/.test(__rd37) && /operator\(ctx, o, r, drawWeapon\)/.test(__art37)?1:0, 1, 0.001);
+check('角色不再用纯色圆 + 白点眼睛', !/ctx\.arc\(o\.x\+ex,o\.y\+ey,r\*0\.22/.test(__rd37)?1:0, 1, 0.001);
+check('枪械模型走 drawGunCanvas（枪托/护木/弹匣/瞄具/渐变阴影）',
+  /drawGunCanvas\(ctx, spec, 1\.0/.test(__rd37) && /createLinearGradient/.test(__wp37)?1:0, 1, 0.001);
+check('地图地面有程序化点缀（碎石/草簇/裂纹/泥斑）',
+  /RaidArt\.groundDetail\(ctx, cam, vw, vh\)/.test(__rd37) && /groundDetail\(ctx, cam, vw, vh\)\{/.test(__art37)?1:0, 1, 0.001);
+check('道路有路肩/磨损斑，墙体有投影/板缝/角柱',
+  /RaidArt\.roadDetail\(ctx, rd\)/.test(__rd37) && /RaidArt\.wall\(ctx, w\)/.test(__rd37)
+  && /wall\(ctx, w\)\{/.test(__art37)?1:0, 1, 0.001);
+
+/* Boss 掉枪：紫色=档 4。普通同档 20%，Boss 要明显更低（<12%） */
+const __bossMul = G('RAID_BOSS_GUN_DROP_MUL');
+const __g4 = G('raidGearDropChance(4)');
+check('Boss 枪械掉率乘子存在且显著 <1（'+__bossMul.toFixed(2)+'）',
+  (typeof __bossMul==='number' && __bossMul>0 && __bossMul<0.6)?1:0, 1, 0.001);
+check('Boss 紫色枪实际掉率低于 12%（'+((__g4*__bossMul)*100).toFixed(1)+'% vs 普通 '+(__g4*100).toFixed(0)+'%）',
+  (__g4*__bossMul) < 0.12 ? 1 : 0, 1, 0.001);
+check('Boss 随身枪与备用枪都乘上乘子',
+  (__c3g.match(/bot\.bounty \? RAID_BOSS_GUN_DROP_MUL : 1/g)||[]).length >= 2 ? 1 : 0, 1, 0.001);
+check('Boss 保底战利品整枪份额降到 1/8（pick 0~7）',
+  /const pick=RNG\.ri\(0,7\)/.test(__d37) && /pick<2[^\n]*raidMakeArmor[\s\S]{0,180}pick<7[^\n]*raidMakeShield/.test(__d37)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 66. v0.43.0（无限战区：Pollinations 包 / 世界记忆 / 动态边界）===');
+
+const __w66Srv = fs.readFileSync(path.join(ROOT,'server.js'),'utf8');
+const __wgenSrc = fs.readFileSync(path.join(SRC,'world-gen.js'),'utf8');
+const __wpromptSrc = fs.readFileSync(path.join(SRC,'world-prompt.js'),'utf8');
+
+/* ① 系统提示词与用户提示词 */
+check('系统提示词要求大包输出（敌人45~70/箱子50~80/地物70~120）',
+  /45~70 个/.test(__wpromptSrc) && /50~80 个/.test(__wpromptSrc) && /70~120 个/.test(__wpromptSrc)?1:0, 1, 0.001);
+check('提示词列出全部坐标/枚举约束（0~1000 / kind 白名单 / 只输出 JSON）',
+  /0~1000/.test(__wpromptSrc) && /container, truck, barrier/.test(__wpromptSrc) && /只输出 JSON/.test(__wpromptSrc)?1:0, 1, 0.001);
+check('提示词携带世界记忆与上一次线索',
+  /世界记忆/.test(__wpromptSrc) && /nextHint/.test(__wpromptSrc) && /buildWorldMessages/.test(__wpromptSrc)?1:0, 1, 0.001);
+
+/* ② 数据包校验 / 备用生成器 */
+const __w66P = (()=>{
+  const P = WorldPack;
+  const bad = P.normalizePack({ name:"<b>x</b>"+"很长的名字".repeat(10), theme:"hack", buildings:[[2000,-5,999,999],"bad"],
+    props:[[10,10,"evil_kind"],[20,20,"crate"]], enemies:[[50,50,"pmc","sniper",1],[60,60,"hacker","","0"],[70,70,"scav","wraith",0],[80,80,"scav","wraith",0],[90,90,"scav","wraith",0]], containers:[[50,50,99,"locked"]] });
+  const a = P.fallbackPack({seed:"abc",direction:"north",seq:1});
+  const b = P.fallbackPack({seed:"abc",direction:"north",seq:1});
+  const c = P.fallbackPack({seed:"abc",direction:"south",seq:2});
+  return { Pkeys:Object.keys(P), name:P?bad.name:"", theme:bad.theme,
+    en:bad.enemies.length, heavy:bad.enemies.filter(e=>e[3]==="wraith"||e[3]==="broodmother").length,
+    propKinds:bad.props.map(x=>x[2]), cont:bad.containers[0],
+    aRich:P.isRich(a), aCounts:P.counts(a), same:JSON.stringify(a)===JSON.stringify(b),
+    diffDir:JSON.stringify(a.buildings)!==JSON.stringify(c.buildings),
+    hasFields:["landmarks","buildings","roads","props","containers","enemies","decor"].every(k=>Array.isArray(a[k])) };
+})();
+check('normalizePack 输出的枚举/长度/坐标全部被收口（name/theme/kind/tier）',
+  (__w66P.theme==="ruins" && __w66P.propKinds[0]==="crate" && __w66P.cont[2]===3 && __w66P.name.indexOf("<")<0)?1:0, 1, 0.001);
+check('重型原型超过 2 个时自动裁剪（wraith/broodmother ≤2）', __w66P.heavy<=2?1:0, 1, 0.001);
+check('fallbackPack 达到丰富门槛（建筑/箱子/敌人/地物齐全）',
+  (__w66P.aRich && __w66P.aCounts.enemies>=45 && __w66P.aCounts.containers>=50 && __w66P.aCounts.props>=70)?1:0, 1, 0.001);
+check('fallbackPack 同种子确定、换方向/序号布局变化', (__w66P.same && __w66P.diffDir)?1:0, 1, 0.001);
+
+/* ③ 应用新战区：边界扩展 + 实体落进 Raid 数组 */
+const __wapply = JSON.parse(G(`JSON.stringify((()=>{
+  const area={x:0,y:-6400,w:13000,h:6400};
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[], patrolPts:[], sheds:[],
+    player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  const pack=WorldPack.fallbackPack({seed:"apply-test",direction:"north",seq:1});
+  const info=WorldGen.applyPack(fake,pack,area,"north",null);
+  return { minY:fake.world.minY, maxY:fake.world.maxY, exp:fake.world.expansions, sectors:fake.world.sectors.length,
+    name:fake.world.sectors[0]&&fake.world.sectors[0].name, rooms:fake.roomRects.length, walls:fake.walls.length,
+    containers:fake.containers.length, ops:fake.ops.length, props:fake.props.length, info:info,
+    mapW:fake.map.w, mapH:fake.map.h };
+})())`));
+check('进入战区应用新图：北侧边界扩展到 -6400 并记录 sector',
+  (__wapply.minY===-6400 && __wapply.exp===1 && __wapply.sectors===1 && __wapply.rooms>=12)?1:0, 1, 0.001);
+check('敌人/箱子/地物/建筑墙体全部落地（ops≥45+容器≥60/地物≥70/墙≥50）',
+  (__wapply.ops>=45 && __wapply.containers>=60 && __wapply.props>=70 && __wapply.walls>=50)?1:0, 1, 0.001);
+check('新战区可含医疗/武器/上锁箱与动态边界尺寸', (__wapply.containers>60 && __wapply.mapH===16000)?1:0, 1, 0.001);
+
+/* ④ 动态边界：导航网格支持负坐标 + 移动钳制走 world */
+const __navneg = JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:{minX:-3000,minY:-3000,maxX:5000,maxY:5000},
+    walls:[{x:-260,y:100,w:100,h:100}] };
+  Raid._buildNavGrid.call(fake);
+  const near=Raid._nearWalls.call(fake,-200,150,20).length;
+  const l=Raid._rayLight.call(fake,-500,150,1,0,1000);
+  return { x0:fake.navX0, y0:fake.navY0, cols:fake.navCols, near, blockedLight:l<400 };
+})())`));
+check('导航网格支持负世界原点并命中扩展区墙体',
+  (__navneg.x0<0 && __navneg.y0<0 && __navneg.near>0 && __navneg.blockedLight)?1:0, 1, 0.001);
+check('移动/相机/联机坐标改用动态世界边界（不再钳死 13000×9600）',
+  /wb\.minX\+o\.r, wb\.maxX-o\.r/.test(raidSrc) && /wb\.minX,wb\.maxX-vw/.test(raidSrc)
+  && /NET_POS_LO = -200000/.test(fs.readFileSync(path.join(SRC,'net.js'),'utf8'))?1:0, 1, 0.001);
+
+/* ⑤ 触发与链路：进入海关立即生成；每次结果落盘并影响下一次 */
+check('进入战区立即调用 onRaidStart → expand（探索方向）',
+  /WorldGen\.onRaidStart\(this, game\)/.test(raidSrc) && /onRaidStart\(R, game\)\{/.test(__wgenSrc)?1:0, 1, 0.001);
+check('靠近边界自动扩展且 tick 在 Raid.update 中',
+  /WorldGen\.tick\(this, dt, game\)/.test(raidSrc) && /dir = "north"/.test(__wgenSrc)?1:0, 1, 0.001);
+check('服务端提供 /api/world/state 与 /api/world/expand 并落盘 world-state.json',
+  /\/api\/world\/state/.test(__w66Srv) && /\/api\/world\/expand/.test(__w66Srv) && /world-state\.json/.test(__w66Srv)?1:0, 1, 0.001);
+check('每次生成结果参与下一次种子（sha256 链：prevSeed+digest+seq+direction）',
+  /prevSeed \+ '\|' \+ digest \+ '\|' \+ seq \+ '\|' \+ direction/.test(__w66Srv)?1:0, 1, 0.001);
+check('服务端调用 Pollinations 且系统提示词来自 world-prompt',
+  /text\.pollinations\.ai\/openai/.test(__w66Srv) && /gen\.pollinations\.ai\/v1\/chat\/completions/.test(__w66Srv)
+  && /WorldPrompt\.buildWorldMessages/.test(__w66Srv)?1:0, 1, 0.001);
+check('历史记录传给下一片（last 10 + totals + nextHint）',
+  /history: \(st\.history \|\| \[\]\)\.slice\(-10\)/.test(__w66Srv) && /nextHint: last\.nextHint/.test(__w66Srv)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 67. toy（v0.37.4：玩法与 main 对齐 + B站账号/云存档/排行榜保留）===');
+
+const __toySdk = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
+const __toyRank = fs.readFileSync(path.join(SRC,'toy-rank.js'),'utf8');
+const __toyAcct = fs.readFileSync(path.join(SRC,'toy-account.js'),'utf8');
+const __toyHtml = fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+const __toyRd = fs.readFileSync(path.join(SRC,'raid-data.js'),'utf8');
+const __toyC3 = fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+const __toyMain = fs.readFileSync(path.join(SRC,'main.js'),'utf8');
+
+check('toy 三个脚本都在页面中且紧跟 Store 之后',
+  /src\/store\.js/.test(__toyHtml) && /src\/toy-sdk\.js\?v=/.test(__toyHtml)
+  && /src\/toy-rank\.js\?v=/.test(__toyHtml) && /src\/toy-account\.js\?v=/.test(__toyHtml)?1:0, 1, 0.001);
+check('Toy 排行榜使用官方 1~5 榜位（1=卢布 / 2=GP）', /RUB:1, GP:2/.test(__toySdk)?1:0, 1, 0.001);
+check('Toy 登录/云存档走官方接口（getUserProfile / get-setsetCloudStorage）',
+  /getUserProfile/.test(__toySdk) && /getCloudStorage/.test(__toySdk) && /setCloudStorage/.test(__toySdk)?1:0, 1, 0.001);
+check('Toy 面板不自建输入框（平台合规）', !/<(input|textarea)/i.test(__toyAcct)?1:0, 1, 0.001);
+check('撤离成功才上报 ToyRank', /lossStreak=0;[\s\S]{0,600}ToyRank\.submit\(\)/.test(__toyC3)?1:0, 1, 0.001);
+check('存档写盘镜像云存档 + adoptCloud 已挂载',
+  /ToySdk\.save\(JSON\.stringify\(d\)\)/.test(__toyRd) && /RaidStash\.adoptCloud = function/.test(__toyC3)?1:0, 1, 0.001);
+check('启动时拉取云存档并采纳', /ToySdk\.loadCloud/.test(__toyMain) && /RaidStash\.adoptCloud\(raw\)/.test(__toyMain)?1:0, 1, 0.001);
+const __toyBan=['塔科夫','TARKOV','Tarkov','卡拉什尼科夫','赫克勒-科赫','莱茵金属','西格绍尔','北方工业','斯泰尔','以色列武器','图拉兵工厂','Altyn','Vulkan','AK-74','M4A1','HK 416','Saiga','KS-23','MP-133','MP5'];
+const __toyFiles=fs.readdirSync(SRC).filter(f=>f.endsWith('.js')).concat(['../index.html','../styles.css']);
+const __toyBad=[];
+for(const f of __toyFiles){
+  const t=fs.readFileSync(path.join(SRC,f),'utf8');
+  for(const b of __toyBan){ if(t.indexOf(b)>=0){ __toyBad.push(f+':'+b); break; } }
+}
+check('Toy 包源文件无被禁商标词（命中 '+__toyBad.length+'）', __toyBad.length, 0, 0.001);
+if(__toyBad.length) console.log('   违规:', __toyBad.slice(0,6).join(' / '));
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查

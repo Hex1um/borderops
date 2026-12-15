@@ -52,7 +52,7 @@ for (const f of fs.readdirSync(SRC).filter(n => n.endsWith(".js"))) {
   }
 }
 // 通过 globalThis / window / UMD root 挂载、没有顶层声明的符号
-for (const g of ["ZONES", "Dust2", "BR", "EndlessWorld", "Sanitize"]) globals[g] = "readonly";
+for (const g of ["ZONES", "Dust2", "BR", "EndlessWorld", "Sanitize", "WorldPack", "WorldPrompt"]) globals[g] = "readonly";
 
 module.exports = [
   {

@@ -13,6 +13,8 @@
  *   · NaN 还会顺着 op.x 传染给瞄准、统计与「最近敌人」选择。
  * 数值一律走这里收口：非法值回默认，越界值钳到给定区间。
  * 位置用世界尺寸兜（0..RAID_MAP_W/H），血量 / 护甲用 0..1e6，角度不钳（可以是负的）。 */
+/* v0.43.0：无限战区坐标范围（不再按 0..13000/9600 裁剪，允许负坐标扩展） */
+const NET_POS_LO = -200000, NET_POS_HI = 200000;
 function netNum(v, def, lo, hi){
   const x=Number(v);
   if(!Number.isFinite(x)) return Number.isFinite(def) ? def : 0;
@@ -280,7 +282,7 @@ const Net = {
       const s=p.state;
       if(s && pr.op){
         /* v0.25.1：全部走 netNum —— 队友快照同样是不可信输入，见文件头 netNum 注释 */
-        const sx=netNum(s.x, pr.op.x, 0, RAID_MAP_W), sy=netNum(s.y, pr.op.y, 0, RAID_MAP_H);
+        const sx=netNum(s.x, pr.op.x, NET_POS_LO, NET_POS_HI), sy=netNum(s.y, pr.op.y, NET_POS_LO, NET_POS_HI);
         pr.op.tx=sx; pr.op.ty=sy; pr.op.ta=netNum(s.a, pr.op.ta);
         if(!pr.init){ pr.op.x=sx; pr.op.y=sy; pr.op.angle=pr.op.ta; pr.init=true; }
         pr.op.hp=netNum(s.hp, 100, 0, 1e6); pr.op.maxHP=netNum(s.mhp, 100, 1, 1e6);
@@ -325,8 +327,8 @@ const Net = {
     for(const b of arr){
       if(!b || typeof b!=="object") continue;          // v0.25.1：数组里混进 null 不得炸掉整帧
       /* v0.25.1：影子 AI 的全部数值走 netNum 收口（不可信输入，见文件头注释） */
-      const bx=netNum(b.x, RAID_MAP_W/2, 0, RAID_MAP_W);
-      const by=netNum(b.y, RAID_MAP_H/2, 0, RAID_MAP_H);
+      const bx=netNum(b.x, 0, NET_POS_LO, NET_POS_HI);
+      const by=netNum(b.y, 0, NET_POS_LO, NET_POS_HI);
       const ba=netNum(b.a, 0);
       let op=have.get(b.i);
       if(!op){
