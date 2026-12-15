@@ -1828,36 +1828,24 @@ const FPView = {
 
     ctx.save();
     if(p.gun){
-      /* v0.21.2：枪「竖着拿」。
-       * 侧视图模型沿 -X 展开、贴在 y0 这条轴线上；这里三件事一起做：
-       *   1) scale(-a, b) 把前进方向翻成 +X，顺手把枪管长度压缩（a 小 = 透视缩短），
-       *      不压的话画出来的枪管和屏幕一样长 —— 那正是「横着躺」的观感来源；
-       *   2) rotate(-PI/2 附近) 让 +X 指向画面上方（枪口对着准星），枪托压在右下角；
-       *   3) translate(0, -y0) 把模型自带的轴线偏移归零，锚点才落在握把上。
-       * 后坐：整枪向下 + 向前推一点并轻微抬头，换弹：下沉 + 枪口压低。 */
-      /* v0.44.0：枪口朝准星（左上）而不是竖在右侧 —— 枪托在右下，枪管斜向屏幕中心 */
-      const rot=-2.04 + kick*0.07 + reload*0.30;
-      const ax=w*0.635 + bobX - kick*4, ay=h - 2 + bobY + kick*30 + reload*78;
-      const sxa=-0.84*sc, syb=1.02*sc;
-      // 模型 → 屏幕：手臂要在「屏幕坐标」里画（不能跟着枪一起竖起来，否则前臂会横着飞出去）
-      const cs=Math.cos(rot), sn=Math.sin(rot);
-      const proj=(mx,my)=>({ x: ax + (mx*sxa)*cs - ((my+238)*syb)*sn,
-                             y: ay + (mx*sxa)*sn + ((my+238)*syb)*cs });
-      const g=p.gun, type=g.type||"rifle";
-      const len = type==="pistol"?210:type==="smg"?300:type==="shotgun"?360:type==="sniper"?470:410;
-      const hgEnd = -len + len*0.30 + len*0.24;
-      const fh=proj(hgEnd-24, -238+18), rh=proj(hgEnd+72, -238+84);
-      const gunAng=rot+Math.PI;      // 枪身在屏幕上的倾角（手臂/手套按它摆）
-      this._fpArms(ctx, w, h, fh, rh, gunAng, false);   // 前臂（画在枪身后面）
+      /* v0.44.1：改为「从后上方看枪」—— 画的是机匣/护木/瞄具的顶面，不再是一张侧视图。
+         局部模型沿 -Y 指出枪口，锚点在右下；枪管斜向左上指向准星。 */
+      const g=p.gun;
+      /* v0.44.1：枪管指向画面深处（准星/地平线），枪托压在屏幕下缘 —— 透视缩短的俯视前方视角 */
+      const rotTop=-0.36 + kick*0.045 + reload*0.20;
+      const ax=w*0.675 + bobX - kick*4, ay=h + 118 + bobY + kick*30 + reload*70;
+      const scTop=0.90*sc;
+      const cs=Math.cos(rotTop), sn=Math.sin(rotTop);
+      const topPt=(lx,ly)=>({ x: ax + (lx*cs - ly*sn)*scTop, y: ay + (lx*sn + ly*cs)*scTop });
+      const fh=topPt(-44,-232), rh=topPt(48,44);
+      const gunAng=rotTop+Math.PI*0.5;
+      this._fpArms(ctx, w, h, fh, rh, gunAng, false);
       ctx.save();
-      ctx.translate(ax, ay); ctx.rotate(rot); ctx.scale(sxa, syb); ctx.translate(0, 238);
-      this._gunModel(ctx, p, g, true);                  // 枪身（true = 不要模型自带的胳膊）
+      ctx.translate(ax, ay); ctx.rotate(rotTop); ctx.scale(scTop, scTop);
+      this._gunModelForward(ctx, p, g, true);
       ctx.restore();
-      this._fpArms(ctx, w, h, fh, rh, gunAng, true);    // 手套（压在枪身上）
-      // 枪管轴线 / 枪口位置（模型坐标，与 proj 的 my+238 约定一致：y0=-238 对应枪身中轴）
-      const y0 = -238, muzzle = -len;
-      // 抛壳口 / 枪口在屏幕上的当前坐标（弹壳与枪口烟从这里迸出，之后在屏幕空间自由飞行）
-      const ej = proj(hgEnd+18, y0-20), mz = proj(muzzle-14, y0);
+      this._fpArms(ctx, w, h, fh, rh, gunAng, true);
+      const ej=topPt(44,-84), mz=topPt(0,-556);
       ejectX=ej.x; ejectY=ej.y; muzX=mz.x; muzY=mz.y;
     } else {
       /* 空手：匕首特写（原本就是枪口朝左上方的构图，单独一套锚点） */
@@ -1958,6 +1946,205 @@ const FPView = {
 
   /* 有枪：按枪型给出不同轮廓（手枪 / 冲锋枪 / 霰弹枪 / 步枪 / 狙击 / 榴弹），
    * 并读取配件（瞄具 / 弹匣 / 枪口 / 枪托）改变外观，颜色取该枪的品质色。 */
+  /* =========================================================================
+   * v0.44.1：第一人称「朝前」枪模 —— 俯视 + 透视缩短
+   *   枪托在屏幕下方近处（大），枪管伸向画面深处的准星（小），看到的是机匣/瞄具顶面。
+   *   用逐层宽度收窄模拟向前，而不是把整把枪斜指向天空。
+   * ========================================================================= */
+  _gunModelForward(ctx, p, g, skipHands){
+    const col=g.color||g.qColor||(typeof gunRarColor==="function"?gunRarColor(g.rarity):"")||"#a6b83e";
+    const ink="#05070a", hi=(typeof hexLighten==="function")?hexLighten(col,0.42):"#e8f3a0",
+          lo=(typeof hexLighten==="function")?hexLighten(col,-0.42):"#4c5a22";
+    const metal="#3a454b", metalHi="#95a7ae", dark="#141a1e";
+    const has=s=>(g.parts||[]).some(pt=>pt.slot===s);
+    const per=y=>Math.max(0.38,Math.min(1,0.40+0.60*(y+580)/760));   // 远小近大
+    const X=(x,y)=>x*per(y);
+    const poly=(pts,fill,lw)=>{
+      ctx.beginPath(); ctx.moveTo(X(pts[0],pts[1]),pts[1]);
+      for(let i=2;i<pts.length;i+=2) ctx.lineTo(X(pts[i],pts[i+1]),pts[i+1]);
+      ctx.closePath(); ctx.fillStyle=fill; ctx.fill();
+      ctx.strokeStyle=ink; ctx.lineWidth=lw||4; ctx.lineJoin="round"; ctx.stroke();
+    };
+    const box=(x0,y0,x1,y1,fill,lw)=>poly([x0,y0,x1,y0,x1,y1,x0,y1],fill,lw);
+    /* 枪托（近端最大） */
+    poly([-76,160,76,160,58,34,-58,34],lo,5);
+    box(-42,54,42,134,col,3);
+    ctx.strokeStyle="rgba(5,7,10,0.40)"; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(X(-48,96),96); ctx.lineTo(X(48,96),96); ctx.stroke();
+    /* 机匣顶面（近） */
+    poly([-70,34,70,34,58,-184,-58,-184],col,6);
+    poly([-52,20,52,20,44,-166,-44,-166],hi,3);
+    box(22,-136,54,-64,dark,4); ctx.fillStyle="#d9b35c";
+    ctx.beginPath(); ctx.ellipse(X(38,-100),-100,14*per(-100),11,0,0,6.2832); ctx.fill();
+    /* 弹匣顶部：右侧突出的暗块 */
+    poly([58,-20,116,-6,116,112,58,96],lo,5);
+    box(68,0,104,12,col,3);
+    /* 护木 + 顶部导轨（向远处收窄） */
+    poly([-58,-184,58,-184,40,-424,-40,-424],col,5);
+    box(-15,-420,15,-190,metalHi,4);
+    for(let y=-404;y<-196;y+=22){ ctx.fillStyle=ink; ctx.fillRect(X(-12,y),y,24*per(y),7); }
+    for(const sx of [-30,30]) for(let i=0;i<3;i++){
+      ctx.fillStyle=dark; ctx.beginPath(); ctx.arc(X(sx,-240-i*54),-240-i*54,5*per(-240),0,6.2832); ctx.fill();
+    }
+    /* 枪管 / 枪口（远端最小，贴近准星） */
+    poly([-16,-424,16,-424,12,-552,-12,-552],metal,4);
+    poly([-24,-552,24,-552,20,-584,-20,-584],dark,4);
+    ctx.strokeStyle="rgba(190,215,225,0.38)"; ctx.lineWidth=2;
+    for(let i=0;i<3;i++){ const y=-560+i*10; ctx.beginPath(); ctx.moveTo(X(-16,y),y); ctx.lineTo(X(16,y),y); ctx.stroke(); }
+    /* 瞄具：镜筒从近到远收窄，物镜是远端一个小圆面 */
+    if((g.type||"rifle")==="sniper"||has("scope")||has("optic")){
+      const y0=-406,y1=-128;
+      poly([-56,y1,56,y1,38,y0,-38,y0],"#263037",6);
+      poly([-42,y1-14,42,y1-14,28,y0+12,-28,y0+12],"#3d4a51",3);
+      ctx.fillStyle="rgba(255,255,255,0.12)";
+      poly([-34,y1-20,-20,y1-20,-14,y0+18,-24,y0+18],hi,0);
+      for(const ry of [y0+22,y1-46]) poly([-60,ry+12,60,ry+12,48,ry-12,-48,ry-12],dark,4);
+      const lr=30*per(y0);
+      ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(0,y0,lr+6,0,6.2832); ctx.fill();
+      ctx.fillStyle="#b9dd48"; ctx.beginPath(); ctx.arc(0,y0,lr+2,0,6.2832); ctx.fill();
+      const lg=ctx.createRadialGradient(-8,y0-8,2,0,y0,lr);
+      lg.addColorStop(0,"#9de9ff"); lg.addColorStop(0.4,"#1c6b86"); lg.addColorStop(1,"#061018");
+      ctx.fillStyle=lg; ctx.beginPath(); ctx.arc(0,y0,lr,0,6.2832); ctx.fill();
+      ctx.strokeStyle="rgba(220,255,255,0.5)"; ctx.lineWidth=3;
+      ctx.beginPath(); ctx.arc(0,y0,lr*0.7,3.5,5.1); ctx.stroke();
+      for(const kx of [-58,58]){
+        ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(X(kx,-270),-270,11*per(-270),0,6.2832); ctx.fill();
+        ctx.fillStyle="#b9dd48"; ctx.beginPath(); ctx.arc(X(kx,-270),-270,4*per(-270),0,6.2832); ctx.fill();
+      }
+    } else {
+      box(-12,-470,12,-430,dark,3); ctx.fillStyle="#7be0ff"; ctx.fillRect(X(-5,-460),-460,10*per(-460),14);
+    }
+    /* 枪口焰（远端小星芒 + 光晕） */
+    if((p.muzzleT||0)>0){
+      const fy=-598;
+      ctx.save(); ctx.globalAlpha=Math.min(1,(p.muzzleT||0)/0.06)*(0.75+0.25*Math.random());
+      ctx.globalCompositeOperation="lighter";
+      const gl=ctx.createRadialGradient(0,fy,0,0,fy,90);
+      gl.addColorStop(0,"rgba(255,236,170,0.8)"); gl.addColorStop(0.5,"rgba(255,150,50,0.28)"); gl.addColorStop(1,"rgba(255,120,30,0)");
+      ctx.fillStyle=gl; ctx.beginPath(); ctx.arc(0,fy,90,0,6.2832); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+      poly([0,fy+26,-22,fy-6,-7,fy-4,-30,fy-40,0,fy-18,30,fy-40,7,fy-4,22,fy-6],"#ffd25a",3);
+      ctx.restore();
+    }
+    if(!skipHands){ this._glove(ctx,X(-40,-250),-250,0.8,0.1); this._glove(ctx,X(62,54),54,0.9,0.1); }
+  },
+
+  /* =========================================================================
+   * v0.44.1：第一人称顶面枪模
+   *   局部坐标：枪管朝 -Y，机匣在原点附近，枪托在 +Y；画的是俯视/后俯视的顶面，
+   *   所以看到的是机匣盖板、顶部导轨、瞄准镜镜筒与物镜、弹匣顶部等，而不是侧视图。
+   *   仍保持粗黑描边 + 三阶色块的卡通渲染，与 2D 角色同一套视觉语言。
+   * ========================================================================= */
+  _gunModelTop(ctx, p, g, skipHands){
+    const col = g.color || g.qColor || (typeof gunRarColor==="function" ? gunRarColor(g.rarity) : "") || "#a6b83e";
+    const ink="#05070a", hi=(typeof hexLighten==="function")?hexLighten(col,0.40):"#e5f29a",
+          lo=(typeof hexLighten==="function")?hexLighten(col,-0.42):"#4c5a22";
+    const metal="#394348", metalHi="#93a3aa", dark="#141a1e";
+    const type=g.type||"rifle";
+    const has=s=>(g.parts||[]).some(pt=>pt.slot===s);
+    const elC=(g.element&&g.element!=="none"&&typeof ELEMENTS!=="undefined"&&ELEMENTS[g.element])?ELEMENTS[g.element].color:null;
+    const rr=(x,y,w,h,r,fill,lw)=>{
+      ctx.beginPath();
+      if(ctx.roundRect) ctx.roundRect(x,y,w,h,r); else ctx.rect(x,y,w,h);
+      ctx.fillStyle=fill; ctx.fill();
+      ctx.strokeStyle=ink; ctx.lineWidth=lw||5; ctx.stroke();
+    };
+    const poly=(pts,fill,lw)=>{
+      ctx.beginPath(); ctx.moveTo(pts[0],pts[1]);
+      for(let i=2;i<pts.length;i+=2) ctx.lineTo(pts[i],pts[i+1]);
+      ctx.closePath(); ctx.fillStyle=fill; ctx.fill();
+      ctx.strokeStyle=ink; ctx.lineWidth=lw||5; ctx.lineJoin="round"; ctx.stroke();
+    };
+
+    /* 枪托（后部）：顶面梯形 + 两道结构线 */
+    poly([-58,20,-76,150,76,150,58,20], lo);
+    poly([-42,34,-54,128,54,128,42,34], col, 3);
+    ctx.strokeStyle="rgba(5,7,10,0.42)"; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(-48,92); ctx.lineTo(48,92); ctx.stroke();
+    ctx.fillStyle="rgba(255,255,255,0.12)"; ctx.fillRect(-34,42,68,7);
+
+    /* 机匣顶面 */
+    rr(-60,-166,120,200,18,col,6);
+    rr(-48,-154,96,20,8,hi,3);
+    ctx.fillStyle="rgba(5,7,10,0.40)"; ctx.fillRect(-50,-6,100,16);
+    if(elC){ ctx.fillStyle=elC; ctx.fillRect(-54,-142,10,150); ctx.fillRect(44,-142,10,150); }
+    /* 抛壳窗 / 拉机柄（从上方看到的一条暗槽 + 铜色弹壳） */
+    rr(18,-108,34,70,7,dark,4);
+    ctx.fillStyle="#d9b35c"; ctx.fillRect(26,-86,18,22);
+    rr(50,-118,18,14,4,metal,3);
+    /* 弹匣顶部：从上方看是右侧突出的一块深色矩形 */
+    rr(44,-28,58,124,12,lo,5);
+    rr(52,-18,40,18,6,col,3);
+    ctx.strokeStyle="rgba(5,7,10,0.55)"; ctx.lineWidth=2;
+    for(let i=0;i<3;i++){ ctx.beginPath(); ctx.moveTo(54,-2+i*30); ctx.lineTo(92,-2+i*30); ctx.stroke(); }
+
+    /* 护木 / 顶部导轨 / 散热孔 */
+    const hgLen = type==="smg"?180:type==="sniper"?300:238;
+    rr(-44,-166-hgLen,88,hgLen+12,12,col,5);
+    ctx.fillStyle="rgba(5,7,10,0.38)"; ctx.fillRect(-34,-166-hgLen+14,68,hgLen-20);
+    rr(-15,-168-hgLen,30,hgLen+16,5,metalHi,4);
+    for(let y=-164-hgLen; y<-170; y+=18){
+      ctx.fillStyle=ink; ctx.fillRect(-12,y,24,8);
+      ctx.fillStyle="rgba(255,255,255,0.10)"; ctx.fillRect(-9,y+8,18,3);
+    }
+    for(const sx of [-28,28]){
+      ctx.fillStyle=dark;
+      for(let i=0;i<4;i++){ ctx.beginPath(); ctx.arc(sx,-200-hgLen*0.68+i*44,5,0,6.2832); ctx.fill(); }
+    }
+
+    /* 枪管 / 枪口装置 */
+    rr(-14,-542,28,140,6,metal);
+    ctx.fillStyle=metalHi; ctx.fillRect(-10,-536,8,128);
+    rr(-27,-568,54,42,7,dark,5);
+    ctx.strokeStyle="rgba(190,210,220,0.35)"; ctx.lineWidth=3;
+    for(let i=0;i<3;i++){ ctx.beginPath(); ctx.moveTo(-20,-558+i*12); ctx.lineTo(20,-558+i*12); ctx.stroke(); }
+    if(has("muzzle")||type==="sniper") rr(-34,-584,68,26,8,"#2b3439",5);
+
+    /* 大瞄准镜：从上方看到的镜筒 + 物镜圆面 + 调节旋钮 */
+    if(type==="sniper"||has("scope")||has("optic")){
+      const sy=-456, sh=type==="sniper"?292:232;
+      rr(-54,sy,108,sh,26,"#263037",6);
+      rr(-42,sy+10,84,sh-20,18,"#3b474e",3);
+      ctx.fillStyle="rgba(255,255,255,0.12)"; ctx.fillRect(-34,sy+16,16,sh-32);
+      /* 镜环 */
+      for(const ry of [sy+28, sy+sh-42]) rr(-62,ry,124,24,9,dark,5);
+      /* 物镜（靠枪口一端）：亮黄绿镜框 + 青蓝镜片 + 反光弧 */
+      const ly=sy, lr=52;
+      ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(0,ly,lr+8,0,6.2832); ctx.fill();
+      ctx.fillStyle="#b9dd48"; ctx.beginPath(); ctx.arc(0,ly,lr+2,0,6.2832); ctx.fill();
+      const lg=ctx.createRadialGradient(-12,ly-12,3,0,ly,lr);
+      lg.addColorStop(0,"#9de9ff"); lg.addColorStop(0.38,"#1c6b86"); lg.addColorStop(1,"#061018");
+      ctx.fillStyle=lg; ctx.beginPath(); ctx.arc(0,ly,lr,0,6.2832); ctx.fill();
+      ctx.strokeStyle="rgba(225,255,255,0.55)"; ctx.lineWidth=5;
+      ctx.beginPath(); ctx.arc(0,ly,lr*0.72,3.4,5.2); ctx.stroke();
+      /* 调节旋钮：从顶上能看到的两个小圆钮 */
+      for(const kx of [-64,64]){
+        rr(kx-12,sy+sh*0.52-12,24,24,7,dark,4);
+        ctx.fillStyle="#b9dd48"; ctx.beginPath(); ctx.arc(kx,sy+sh*0.52,5,0,6.2832); ctx.fill();
+      }
+    } else {
+      rr(-12,-476,24,48,7,dark,4);
+      ctx.fillStyle="#7be0ff"; ctx.fillRect(-5,-466,10,20);
+    }
+
+    /* 枪口火焰：顶面视角同样看得见（星芒 + 光晕） */
+    if((p.muzzleT||0)>0){
+      const fy=-590, flick=0.75+0.25*Math.random();
+      ctx.save(); ctx.globalAlpha=Math.min(1,(p.muzzleT||0)/0.06)*flick;
+      ctx.globalCompositeOperation="lighter";
+      const gl=ctx.createRadialGradient(0,fy,0,0,fy,110);
+      gl.addColorStop(0,"rgba(255,236,170,0.75)"); gl.addColorStop(0.5,"rgba(255,150,50,0.26)"); gl.addColorStop(1,"rgba(255,120,30,0)");
+      ctx.fillStyle=gl; ctx.beginPath(); ctx.arc(0,fy,110,0,6.2832); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+      poly([0,fy+30,-28,fy-8,-9,fy-6,-38,fy-52,0,fy-22,38,fy-52,9,fy-6,28,fy-8],"#ffd25a",4);
+      ctx.restore();
+    }
+    if(!skipHands){
+      this._glove(ctx,-34,-232,1.0,rotTop+1.57);
+      this._glove(ctx,72,44,1.05,rotTop+1.57);
+    }
+  },
+
   _gunModel(ctx, p, g, skipHands){
     /* v0.43.0：类无主之地枪模 —— 粗黑描边 + 三阶色块（亮/中/暗）+ 排线阴影；
        枪身/护木/瞄具按品质与厂商换色，配件（瞄具/瞄准镜/枪口/下挂/扩容弹匣）全可见。 */

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.37.7 — 2026-12-15
+
+**同步 main v0.44.1：第一人称枪改为朝前透视缩短的顶面枪模。**
+
+- `src/fpview.js` 用 `_gunModelForward`：枪管朝画面深处准星、远小近大、机匣/瞄具顶面可见。
+- 门禁：check / verify / eslint / e2e 全过；打包 `dist/borderops-toy-v0.37.7.zip` 上传 B 站。
+
+
+## v0.37.7 — 2026-12-15
+
+**同步 main v0.44.1：第一人称枪改为朝前透视缩短的顶面枪模。**
+
+- `src/fpview.js` 用 `_gunModelForward`：枪管朝画面深处准星、远小近大、机匣/瞄具顶面可见。
+- 门禁：check / verify / eslint / e2e 全过；打包 `dist/borderops-toy-v0.37.7.zip` 上传 B 站。
+
+
 ## v0.37.6 — 2026-12-15
 
 **同步 main v0.44.0：3D 静态立体障碍物、枪口指向准星、新战区加密、动效与音效增强。**
