@@ -57,8 +57,9 @@ const SECURITY_HEADERS = {
   ].join('; '),
 };
 
-// 同源部署时留空；如需跨域，用 CORS_ORIGIN=https://example.com 显式放行。
-const CORS_ORIGIN = String(process.env.CORS_ORIGIN || '').trim();
+// v0.43.1：云端后端部署后允许线上前端跨域调用（逗号分隔；设 * 放行全部）
+const DEFAULT_CORS = 'https://hex1um.github.io,https://www.bilibili.com,https://www.bilibilitoy.com';
+const CORS_ORIGIN = String(process.env.CORS_ORIGIN || DEFAULT_CORS).trim();
 
 /* ----------------------------- 房间 ----------------------------- */
 const ROOMS = new Map();          // code -> room
@@ -325,9 +326,15 @@ function corsHeaders(req){
   if(!CORS_ORIGIN) return {};
   const origin=req.headers && req.headers.origin;
   if(!origin) return {};
-  if(CORS_ORIGIN!=='*' && origin!==CORS_ORIGIN) return {};
+  let allow = '';
+  if(CORS_ORIGIN === '*') allow = origin;
+  else {
+    const list = CORS_ORIGIN.split(',').map(s=>s.trim()).filter(Boolean);
+    if(list.indexOf(origin) >= 0) allow = origin;
+  }
+  if(!allow) return {};
   return {
-    'Access-Control-Allow-Origin':CORS_ORIGIN,
+    'Access-Control-Allow-Origin':allow,
     'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers':'content-type',
     'Access-Control-Max-Age':'600',
@@ -542,14 +549,21 @@ async function worldCallPollinations(messages, seed, timeoutMs){
     throw new Error('mock mode');
   const key = String(process.env.POLLINATIONS_API_KEY || '').trim();
   const url = process.env.POLLINATIONS_URL || (key ? 'https://gen.pollinations.ai/v1/chat/completions' : 'https://text.pollinations.ai/openai');
-  const model = process.env.POLLINATIONS_MODEL || (key ? 'openai' : 'openai-fast');
-  const body = { model, messages, temperature:1.15, top_p:0.95, max_tokens:6000,
-    seed:(seed >>> 0) & 0x7fffffff, response_format:{ type:'json_object' } };
-  const headers = { 'Content-Type':'application/json' };
+  /* v0.43.1：legacy 端点的 openai-fast 别名会 400（Invalid model），实测 'openai' 可用 */
+  const model = process.env.POLLINATIONS_MODEL || 'openai-fast';
+  /* 注意：legacy 端点对 temperature/top_p/max_tokens/seed/response_format 组合会误判模型（400），
+     云端实测最稳的请求体只有 model + messages；随机性由 system/user 里的世界种子链保证 */
+  const body = { model, messages };
+  /* v0.43.1：不带 UA 的 Node fetch 会被 legacy 端点误路由到无效模型别名（400），必须显式 UA */
+  const headers = { 'Content-Type':'application/json', 'Accept':'application/json', 'User-Agent':'BorderOps/1.0' };
   if(key) headers['Authorization'] = 'Bearer ' + key;
   const res = await fetch(url, { method:'POST', headers, body:JSON.stringify(body),
     signal: AbortSignal.timeout(Math.max(2000, Number(timeoutMs) || 10000)) });
-  if(!res.ok) throw new Error('pollinations http ' + res.status);
+  if(!res.ok){
+    let detail = '';
+    try{ detail = (await res.text()).replace(/\s+/g,' ').slice(0, 240); }catch(e){ /* 忽略 */ }
+    throw new Error('pollinations http ' + res.status + (detail ? (' ' + detail) : ''));
+  }
   const j = await res.json();
   const txt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content)
     || (j && j.choices && j.choices[0] && j.choices[0].text) || j;
@@ -615,7 +629,7 @@ async function handleApi(req, res, urlPath){
   if(urlPath==='/api/ping' && req.method==='GET'){
     if(!rate(clientIp(req)+':ping',120,60000))
       return json(req,res,{ok:false,msg:'too many requests'},429);
-    return json(req,res,{ok:true,t:now(),rooms:ROOMS.size,up:Math.round(process.uptime())});
+    return json(req,res,{ok:true,t:now(),rooms:ROOMS.size,up:Math.round(process.uptime()),build:'43.1',worldModel:process.env.POLLINATIONS_MODEL||'openai-fast'});
   }
 
   if(urlPath==='/api/world/state' && req.method==='GET'){

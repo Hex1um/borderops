@@ -1,7 +1,7 @@
 # 边境行动 BORDER OPS · 中文 Wiki
 
 <<<<<<< HEAD
-> 面向玩家的完整说明 + 面向维护者的速查。当前版本 **v0.43.0**（由 `npm run check` 校验，升版必须同步）。
+> 面向玩家的完整说明 + 面向维护者的速查。当前版本 **v0.43.1**（由 `npm run check` 校验，升版必须同步）。
 =======
 > 面向玩家的完整说明 + 面向维护者的速查。当前版本 **v0.38.1**（由 `npm run check` 校验，升版必须同步）。
 >>>>>>> ef0afb0 (v0.38.1: 按 VibeGame 审核方法论做静态审核，修掉 4 个「假旋钮」配置)
@@ -420,7 +420,7 @@
 - **Pollinations**：服务端 `/api/world/expand` 负责拼世界记忆（最近 10 片摘要 + 累计统计 + 上一片线索）、
   调用 Pollinations、把每次结果落盘 `world-state.json`；新 seed = `sha256(prevSeed|digest|seq|方向)`，
   因此每次生成都会影响下一次。限流/断网/解析失败自动用 `WorldPack.fallbackPack` 保底（仍然落盘）。
-  静态 Pages 无服务端时退化：直连 Pollinations + `Store` 本地记忆。
+  静态 Pages 默认调用云后端 `https://borderops-backend.app.workbuddy.host/?sharecode=VDNUBCPHHH`（部署于 WorkBuddy 云服务）；无网络时再退化直连/本地记忆。
 - **数据量**：一次请求要求 45~70 敌人 / 50~80 箱子 / 70~120 地物 / 12~20 建筑 / 8~12 地标（归一化 0~1000）。
 - **3D 持枪**：类无主之地卡通渲染——粗黑描边、三阶色块/排线阴影、大瞄准镜与青蓝镜片、亮黄绿镜框、
   橄榄绿装甲手臂与手套；枪身放大并靠右。2D 角色同步加粗墨线、肩甲与头盔硬边高光。

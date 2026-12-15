@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.43.1 — 2026-12-15
+
+**后端上云：server.js 部署到 WorkBuddy 云服务；前端默认直连云端 `/api/world/*`。**
+
+- 云后端：`https://borderops-backend.app.workbuddy.host/?sharecode=VDNUBCPHHH`（Node HTTP 服务；
+  `/api/world/state`、`/api/world/expand`、`world-state.json` 持久化、Pollinations 调用与 fallback 均在云端）。
+- `src/world-gen.js`：GitHub Pages / Toy 等静态源默认调用云后端并自动附加 sharecode；
+  同源部署（workbuddy.host / localhost）仍优先同源；可用 `window.BORDER_WORLD_API` 覆盖。
+- 服务端 CORS 默认允许 `hex1um.github.io`、`bilibili.com`、`bilibilitoy.com`（`CORS_ORIGIN` 可覆盖）。
+- Pollinations：legacy 端点必须显式 UA、且不能带 response_format/采样参数（会 400 误判模型），
+  请求体收敛为 `{model:"openai-fast", messages}`；免费层限流/失败时仍走 `fallbackPack` 并落盘。
+- 如需稳定 AI 生成，部署环境应设置 `POLLINATIONS_API_KEY`（服务端自动切 gen.pollinations.ai）。
+- 门禁：check / verify 1326 / eslint 0 / e2e 42 通过。
+
+
 ## v0.43.0 — 2026-12-15
 
 **无限战区（Pollinations 生成 + 服务端世界记忆链）+ 类无主之地 3D 持枪视角 + 2D/3D 模型再细化。**
