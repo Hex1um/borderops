@@ -112,7 +112,15 @@ const RaidArt = {
     tg.addColorStop(0, uniformHi); tg.addColorStop(0.5, uniform); tg.addColorStop(1, uniformLo);
     ctx.beginPath(); ctx.ellipse(0, 0, r*0.62, r*0.82, 0, 0, 6.2832);
     ctx.fillStyle = tg; ctx.fill();
-    ctx.lineWidth = 2.6; ctx.strokeStyle = "#05070a"; ctx.stroke();
+    ctx.lineWidth = 3.2; ctx.strokeStyle = "#05070a"; ctx.stroke();   // v0.43.0 更粗的卡通墨线
+    /* 两侧肩甲：小圆角块，仅比制服亮一档 + 粗描边 */
+    for(const sd of [-1, 1]){
+      ctx.save(); ctx.translate(-r*0.04, sd*r*0.66); ctx.rotate(sd*0.42);
+      ctx.fillStyle = "#05070a"; this._rr(ctx, -r*0.28, -r*0.20, r*0.52, r*0.40, r*0.14); ctx.fill();
+      ctx.fillStyle = uniformHi; this._rr(ctx, -r*0.23, -r*0.15, r*0.42, r*0.28, r*0.10); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.16)"; this._rr(ctx, -r*0.19, -r*0.12, r*0.30, r*0.08, r*0.04); ctx.fill();
+      ctx.restore();
+    }
 
     ctx.fillStyle = "rgba(0,0,0,0.30)";
     this._rr(ctx, -r*0.32, -r*0.52, r*0.66, r*1.02, r*0.16); ctx.fill();
@@ -172,7 +180,10 @@ const RaidArt = {
     hg.addColorStop(0, this._tint(accent, 0.48)); hg.addColorStop(0.7, uniformHi); hg.addColorStop(1, uniform);
     ctx.beginPath(); ctx.arc(hx, hy, hr, 0, 6.2832);
     ctx.fillStyle = hg; ctx.fill();
-    ctx.strokeStyle = "#05070a"; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.strokeStyle = "#05070a"; ctx.lineWidth = 3.2; ctx.stroke();
+    /* 头盔硬边高光块（卡通两阶受光） */
+    ctx.beginPath(); ctx.arc(hx - hr*0.18, hy - hr*0.22, hr*0.34, Math.PI*1.05, Math.PI*1.65);
+    ctx.strokeStyle = "rgba(255,255,255,0.34)"; ctx.lineWidth = Math.max(1.4, hr*0.16); ctx.lineCap = "round"; ctx.stroke();
 
     const helm = playerLike || o.cls === "pmc" || o.arch || o.smart;
     if(helm){

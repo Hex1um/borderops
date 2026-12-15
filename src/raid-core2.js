@@ -241,13 +241,21 @@ Object.assign(Raid, {
   },
 
   _buildNavGrid(){
+    /* v0.43.0：无限战区允许负坐标/动态边界 —— 网格加 navX0/navY0 原点偏移，
+       每次扩展后重建（网格数量级仍很小，重建只花几毫秒）。 */
     const CS=256;
-    const cols=Math.ceil(RAID_MAP_W/CS), rows=Math.ceil(RAID_MAP_H/CS);
-    this.navCS=CS; this.navCols=cols; this.navRows=rows;
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    const pad=CS*2;
+    /* 原点沿用旧的 0 起点（保持测试/旧环境索引习惯）；只有扩展出负坐标时才用负原点 */
+    const ox=wb.minX>=0?0:Math.floor((wb.minX-pad)/CS)*CS;
+    const oy=wb.minY>=0?0:Math.floor((wb.minY-pad)/CS)*CS;
+    const ex=Math.ceil((wb.maxX+pad)/CS)*CS, ey=Math.ceil((wb.maxY+pad)/CS)*CS;
+    const cols=Math.max(1,Math.ceil((ex-ox)/CS)), rows=Math.max(1,Math.ceil((ey-oy)/CS));
+    this.navCS=CS; this.navCols=cols; this.navRows=rows; this.navX0=ox; this.navY0=oy;
     this.navCell=new Array(cols*rows); this.losCell=new Array(cols*rows);
     const put=(arr,w)=>{
-      const x0=Math.max(0,Math.floor(w.x/CS)), x1=Math.min(cols-1,Math.floor((w.x+w.w)/CS));
-      const y0=Math.max(0,Math.floor(w.y/CS)), y1=Math.min(rows-1,Math.floor((w.y+w.h)/CS));
+      const x0=Math.max(0,Math.floor((w.x-ox)/CS)), x1=Math.min(cols-1,Math.floor((w.x+w.w-ox)/CS));
+      const y0=Math.max(0,Math.floor((w.y-oy)/CS)), y1=Math.min(rows-1,Math.floor((w.y+w.h-oy)/CS));
       for(let gy=y0;gy<=y1;gy++) for(let gx=x0;gx<=x1;gx++){
         const i=gy*cols+gx;
         (arr[i]||(arr[i]=[])).push(w);
@@ -262,8 +270,9 @@ Object.assign(Raid, {
   _nearWalls(x,y,r){
     const CS=this.navCS, cols=this.navCols, rows=this.navRows;
     if(!CS) return this.walls;
-    const x0=Math.max(0,Math.floor((x-r)/CS)), x1=Math.min(cols-1,Math.floor((x+r)/CS));
-    const y0=Math.max(0,Math.floor((y-r)/CS)), y1=Math.min(rows-1,Math.floor((y+r)/CS));
+    const nx0=this.navX0||0, ny0=this.navY0||0;
+    const x0=Math.max(0,Math.floor((x-r-nx0)/CS)), x1=Math.min(cols-1,Math.floor((x+r-nx0)/CS));
+    const y0=Math.max(0,Math.floor((y-r-ny0)/CS)), y1=Math.min(rows-1,Math.floor((y+r-ny0)/CS));
     const q=++this._navQ; const out=[];
     for(let gy=y0;gy<=y1;gy++) for(let gx=x0;gx<=x1;gx++){
       const a=this.navCell[gy*cols+gx]; if(!a) continue;
@@ -527,6 +536,7 @@ Object.assign(Raid, {
   /* ----------------------------- 更新 ----------------------------- */
   update(game, dt){
     if(!this.active) return;
+    if(typeof WorldGen!=="undefined") WorldGen.tick(this, dt, game);   // v0.43.0 靠近边界触发扩展
     const act=Input.consume();
     if(act.pause){ this.shopOpen=null; game.pause(); return; }
     if(act.inv){
@@ -1287,8 +1297,9 @@ Object.assign(Raid, {
     // 分轴滑行：先 X 后 Y，贴墙时仍能滑动
     let r=this._resolve(nx, o.y, o.r); nx=r.x;
     r=this._resolve(nx, ny, o.r); nx=r.x; ny=r.y;
-    o.x=M.clamp(nx, o.r, RAID_MAP_W-o.r);
-    o.y=M.clamp(ny, o.r, RAID_MAP_H-o.r);
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    o.x=M.clamp(nx, wb.minX+o.r, wb.maxX-o.r);
+    o.y=M.clamp(ny, wb.minY+o.r, wb.maxY-o.r);
     // 深水阻挡：落深水则沿岸边滑行（仅保留未落深水的单轴位移）
     if(this._waterKind(o.x,o.y)===2){
       if(this._waterKind(px, o.y)!==2) o.x=px;
@@ -1643,8 +1654,9 @@ Object.assign(Raid, {
         const pt = hunts
           ? [tgt.x+RNG.fr(-560,560), tgt.y+RNG.fr(-560,560)]
           : (homePt || RNG.pick((this.patrolPts&&this.patrolPts.length)?this.patrolPts:RAID_PATROL));
-        b.roamPt={x:M.clamp(pt[0]+RNG.fr(-40,40),60,RAID_MAP_W-60),
-                  y:M.clamp(pt[1]+RNG.fr(-40,40),60,RAID_MAP_H-60)};
+        const _wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+        b.roamPt={x:M.clamp(pt[0]+RNG.fr(-40,40),_wb.minX+60,_wb.maxX-60),
+                  y:M.clamp(pt[1]+RNG.fr(-40,40),_wb.minY+60,_wb.maxY-60)};
         b.roamT=RNG.fr(3,7);   // 巡逻换点更勤
       }
       if(b.roamPt){

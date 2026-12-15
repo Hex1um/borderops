@@ -874,8 +874,9 @@ Object.assign(Raid, {
       best.drops.push(item); if(mark==="spill") best.spill=true; return best;
     }
     const a=RNG.fr(0,6.2832), r=RNG.fr(36,54);
-    pile={ x:M.clamp(bx+Math.cos(a)*r, 40, RAID_MAP_W-40),
-           y:M.clamp(by+Math.sin(a)*r, 40, RAID_MAP_H-40),
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    pile={ x:M.clamp(bx+Math.cos(a)*r, wb.minX+40, wb.maxX-40),
+           y:M.clamp(by+Math.sin(a)*r, wb.minY+40, wb.maxY-40),
            tier:0, ground:true, searched:false, drops:[item], cash:0 };
     if(mark==="spill") pile.spill=true;
     this.grounds.push(pile);
@@ -1521,8 +1522,10 @@ Object.assign(Raid, {
       if(m){ fx=m.x; fy=m.y; }
     }
     let tx=fx-vw/2, ty=fy-vh/2;
-    tx = RAID_MAP_W<=vw ? (RAID_MAP_W-vw)/2 : M.clamp(tx,0,RAID_MAP_W-vw);
-    ty = RAID_MAP_H<=vh ? (RAID_MAP_H-vh)/2 : M.clamp(ty,0,RAID_MAP_H-vh);
+    const wb=this.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    const ww=wb.maxX-wb.minX, wh=wb.maxY-wb.minY;
+    tx = ww<=vw ? wb.minX+(ww-vw)/2 : M.clamp(tx,wb.minX,wb.maxX-vw);
+    ty = wh<=vh ? wb.minY+(wh-vh)/2 : M.clamp(ty,wb.minY,wb.maxY-vh);
     const k=1-Math.pow(1-0.2, Math.min(4, dts*60));
     const jump=(Math.abs(tx-this.camera.x)>600 || Math.abs(ty-this.camera.y)>600);
     const kk=jump?1:k;
@@ -1559,7 +1562,7 @@ Object.assign(Raid, {
         }
         continue;
       }
-      const gx=px/CS|0, gy=py/CS|0;
+      const gx=(px-(this.navX0||0))/CS|0, gy=(py-(this.navY0||0))/CS|0;
       if(gx<0||gy<0||gx>=cols||gy>=rows) return {x:px,y:py,t};
       const arr=this.losCell[gy*cols+gx];
       if(!arr) continue;
@@ -1589,14 +1592,15 @@ Object.assign(Raid, {
     const len=Math.hypot(dx,dy);
     if(len<1e-6) return maxLen;
     const ux=dx/len, uy=dy/len;
-    let gx=Math.floor(x1/CS), gy=Math.floor(y1/CS);
+    const nx0=this.navX0||0, ny0=this.navY0||0;
+    let gx=Math.floor((x1-nx0)/CS), gy=Math.floor((y1-ny0)/CS);
     if(gx<0||gy<0||gx>=cols||gy>=rows) return maxLen;
     const stepX=ux>0?1:-1, stepY=uy>0?1:-1;
     const adx=Math.abs(ux)<1e-9, ady=Math.abs(uy)<1e-9;
     const tdx=adx?Infinity:CS/Math.abs(ux);
     const tdy=ady?Infinity:CS/Math.abs(uy);
-    let tmx=adx?Infinity:((ux>0?(gx+1)*CS:gx*CS)-x1)/ux;
-    let tmy=ady?Infinity:((uy>0?(gy+1)*CS:gy*CS)-y1)/uy;
+    let tmx=adx?Infinity:(((ux>0?(gx+1)*CS:gx*CS)+nx0)-x1)/ux;
+    let tmy=ady?Infinity:(((uy>0?(gy+1)*CS:gy*CS)+ny0)-y1)/uy;
     let best=maxLen;
     for(let guard=0; guard<80; guard++){
       const arr=idx[gy*cols+gx];

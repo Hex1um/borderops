@@ -121,6 +121,7 @@ const Raid = {
     this.cashIn=0; this.tokensIn=0; this.insured=false; this.insuredVal=0;
     this._stashPersisted=false;
     this.map={w:RAID_MAP_W,h:RAID_MAP_H};
+    if(typeof WorldGen!=="undefined") WorldGen.init(this);   // v0.43.0 无限战区
     this.tracers=[]; this.killfeed=[]; this.floats=[]; this.toasts=[]; this.particles=[]; this.rockets=[]; this.blasts=[];
     this.timer=this.raidDuration; this.indoor=0; this.creds=0; this.extractT=0; this.search=null;
     this.bandages=1; this.medT=0; this.medUse=null; this.stimT=0;
@@ -578,6 +579,7 @@ const Raid = {
                   lk<0.40 ? "重装进场，战利品略好一点" : "满配进场，战利品小幅提升";
     this._feed("战利品", lkTxt+"（携带估值 ₽"+priceText(this.carriedValue)+"）", "", false, lk>=0.40?"info":"warn");
     if(this.online && typeof Net!=="undefined") Net.attach(this, opts);
+    if(typeof WorldGen!=="undefined") WorldGen.onRaidStart(this, game);   // v0.43.0 进入战区即生成探索方向新图
   },
 
   /* 房主掉线后由下一位玩家接管 AI。

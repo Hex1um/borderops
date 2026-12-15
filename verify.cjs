@@ -59,9 +59,9 @@ const raidModules = hasParts ? RAID_PARTS : ['raid'];
 const LAZY_PARTS = ['world', 'endless', 'dust2', 'br'];   // 生产环境按需加载，vm 里始终加载
 
 // 顺序与 index.html 的常驻脚本一致（main.js 会 new Game() 故跳过）
-const files = ['sanitize', 'config', 'util', 'store', 'weapons', 'items', 'shields', 'skills', 'player', 'enemies', 'combat',
+const files = ['sanitize', 'config', 'util', 'store', 'world-prompt', 'world-pack', 'weapons', 'items', 'shields', 'skills', 'player', 'enemies', 'combat',
   ...LAZY_PARTS.slice(0, 3), 'shop', 'input', 'render', 'ui', 'viewmode', 'fpview',
-  ...raidModules, 'net', 'net-p2p', 'auction', LAZY_PARTS[3], 'save'];
+  ...raidModules, 'world-gen', 'net', 'net-p2p', 'auction', LAZY_PARTS[3], 'save'];
 let loaded = 0, loadFail = 0;
 for (const f of files) {
   try {
@@ -1045,7 +1045,7 @@ check('血条右侧不再有类型小方块', /o\.x\+w\/2\+3/.test(raidSrc) ? 1 
 check('开火写入 muzzleT / kick', /sh\.muzzleT = 0\.075/.test(raidSrc) && /sh\.kick = Math\.min/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('muzzleT / kick 每帧衰减', /o\.muzzleT=Math\.max\(0,\(o\.muzzleT\|\|0\)-dt\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('3D 枪口火焰改由 muzzleT 驱动', /if\(\(p\.muzzleT\|\|0\) > 0\)/.test(fpSrc) ? 1 : 0, 1, 0.001);
-check('3D 持枪改为竖握（长度方向压缩）', /const sxa=-0\.74\*sc, syb=0\.94\*sc/.test(fpSrc) ? 1 : 0, 1, 0.001);
+check('3D 持枪竖握且放大（长度压缩 0.84 / 高度 1.02）', /const sxa=-0\.84\*sc, syb=1\.02\*sc/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('3D 手臂在屏幕空间重画', /_fpArms\(ctx, w, h, fh, rh, gunAng/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('2D 手持模型有开火火光', /globalCompositeOperation="lighter"/.test(raidSrc) ? 1 : 0, 1, 0.001);
 
@@ -4522,6 +4522,93 @@ check('Boss 随身枪与备用枪都乘上乘子',
   (__c3g.match(/bot\.bounty \? RAID_BOSS_GUN_DROP_MUL : 1/g)||[]).length >= 2 ? 1 : 0, 1, 0.001);
 check('Boss 保底战利品整枪份额降到 1/8（pick 0~7）',
   /const pick=RNG\.ri\(0,7\)/.test(__d37) && /pick<2[^\n]*raidMakeArmor[\s\S]{0,180}pick<7[^\n]*raidMakeShield/.test(__d37)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 66. v0.43.0（无限战区：Pollinations 包 / 世界记忆 / 动态边界）===');
+
+const __w66Srv = fs.readFileSync(path.join(ROOT,'server.js'),'utf8');
+const __wgenSrc = fs.readFileSync(path.join(SRC,'world-gen.js'),'utf8');
+const __wpromptSrc = fs.readFileSync(path.join(SRC,'world-prompt.js'),'utf8');
+
+/* ① 系统提示词与用户提示词 */
+check('系统提示词要求大包输出（敌人45~70/箱子50~80/地物70~120）',
+  /45~70 个/.test(__wpromptSrc) && /50~80 个/.test(__wpromptSrc) && /70~120 个/.test(__wpromptSrc)?1:0, 1, 0.001);
+check('提示词列出全部坐标/枚举约束（0~1000 / kind 白名单 / 只输出 JSON）',
+  /0~1000/.test(__wpromptSrc) && /container, truck, barrier/.test(__wpromptSrc) && /只输出 JSON/.test(__wpromptSrc)?1:0, 1, 0.001);
+check('提示词携带世界记忆与上一次线索',
+  /世界记忆/.test(__wpromptSrc) && /nextHint/.test(__wpromptSrc) && /buildWorldMessages/.test(__wpromptSrc)?1:0, 1, 0.001);
+
+/* ② 数据包校验 / 备用生成器 */
+const __w66P = (()=>{
+  const P = WorldPack;
+  const bad = P.normalizePack({ name:"<b>x</b>"+"很长的名字".repeat(10), theme:"hack", buildings:[[2000,-5,999,999],"bad"],
+    props:[[10,10,"evil_kind"],[20,20,"crate"]], enemies:[[50,50,"pmc","sniper",1],[60,60,"hacker","","0"],[70,70,"scav","wraith",0],[80,80,"scav","wraith",0],[90,90,"scav","wraith",0]], containers:[[50,50,99,"locked"]] });
+  const a = P.fallbackPack({seed:"abc",direction:"north",seq:1});
+  const b = P.fallbackPack({seed:"abc",direction:"north",seq:1});
+  const c = P.fallbackPack({seed:"abc",direction:"south",seq:2});
+  return { Pkeys:Object.keys(P), name:P?bad.name:"", theme:bad.theme,
+    en:bad.enemies.length, heavy:bad.enemies.filter(e=>e[3]==="wraith"||e[3]==="broodmother").length,
+    propKinds:bad.props.map(x=>x[2]), cont:bad.containers[0],
+    aRich:P.isRich(a), aCounts:P.counts(a), same:JSON.stringify(a)===JSON.stringify(b),
+    diffDir:JSON.stringify(a.buildings)!==JSON.stringify(c.buildings),
+    hasFields:["landmarks","buildings","roads","props","containers","enemies","decor"].every(k=>Array.isArray(a[k])) };
+})();
+check('normalizePack 输出的枚举/长度/坐标全部被收口（name/theme/kind/tier）',
+  (__w66P.theme==="ruins" && __w66P.propKinds[0]==="crate" && __w66P.cont[2]===3 && __w66P.name.indexOf("<")<0)?1:0, 1, 0.001);
+check('重型原型超过 2 个时自动裁剪（wraith/broodmother ≤2）', __w66P.heavy<=2?1:0, 1, 0.001);
+check('fallbackPack 达到丰富门槛（建筑/箱子/敌人/地物齐全）',
+  (__w66P.aRich && __w66P.aCounts.enemies>=45 && __w66P.aCounts.containers>=50 && __w66P.aCounts.props>=70)?1:0, 1, 0.001);
+check('fallbackPack 同种子确定、换方向/序号布局变化', (__w66P.same && __w66P.diffDir)?1:0, 1, 0.001);
+
+/* ③ 应用新战区：边界扩展 + 实体落进 Raid 数组 */
+const __wapply = JSON.parse(G(`JSON.stringify((()=>{
+  const area={x:0,y:-6400,w:13000,h:6400};
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[], patrolPts:[], sheds:[],
+    player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  const pack=WorldPack.fallbackPack({seed:"apply-test",direction:"north",seq:1});
+  const info=WorldGen.applyPack(fake,pack,area,"north",null);
+  return { minY:fake.world.minY, maxY:fake.world.maxY, exp:fake.world.expansions, sectors:fake.world.sectors.length,
+    name:fake.world.sectors[0]&&fake.world.sectors[0].name, rooms:fake.roomRects.length, walls:fake.walls.length,
+    containers:fake.containers.length, ops:fake.ops.length, props:fake.props.length, info:info,
+    mapW:fake.map.w, mapH:fake.map.h };
+})())`));
+check('进入战区应用新图：北侧边界扩展到 -6400 并记录 sector',
+  (__wapply.minY===-6400 && __wapply.exp===1 && __wapply.sectors===1 && __wapply.rooms>=12)?1:0, 1, 0.001);
+check('敌人/箱子/地物/建筑墙体全部落地（ops≥45+容器≥60/地物≥70/墙≥50）',
+  (__wapply.ops>=45 && __wapply.containers>=60 && __wapply.props>=70 && __wapply.walls>=50)?1:0, 1, 0.001);
+check('新战区可含医疗/武器/上锁箱与动态边界尺寸', (__wapply.containers>60 && __wapply.mapH===16000)?1:0, 1, 0.001);
+
+/* ④ 动态边界：导航网格支持负坐标 + 移动钳制走 world */
+const __navneg = JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:{minX:-3000,minY:-3000,maxX:5000,maxY:5000},
+    walls:[{x:-260,y:100,w:100,h:100}] };
+  Raid._buildNavGrid.call(fake);
+  const near=Raid._nearWalls.call(fake,-200,150,20).length;
+  const l=Raid._rayLight.call(fake,-500,150,1,0,1000);
+  return { x0:fake.navX0, y0:fake.navY0, cols:fake.navCols, near, blockedLight:l<400 };
+})())`));
+check('导航网格支持负世界原点并命中扩展区墙体',
+  (__navneg.x0<0 && __navneg.y0<0 && __navneg.near>0 && __navneg.blockedLight)?1:0, 1, 0.001);
+check('移动/相机/联机坐标改用动态世界边界（不再钳死 13000×9600）',
+  /wb\.minX\+o\.r, wb\.maxX-o\.r/.test(raidSrc) && /wb\.minX,wb\.maxX-vw/.test(raidSrc)
+  && /NET_POS_LO = -200000/.test(fs.readFileSync(path.join(SRC,'net.js'),'utf8'))?1:0, 1, 0.001);
+
+/* ⑤ 触发与链路：进入海关立即生成；每次结果落盘并影响下一次 */
+check('进入战区立即调用 onRaidStart → expand（探索方向）',
+  /WorldGen\.onRaidStart\(this, game\)/.test(raidSrc) && /onRaidStart\(R, game\)\{/.test(__wgenSrc)?1:0, 1, 0.001);
+check('靠近边界自动扩展且 tick 在 Raid.update 中',
+  /WorldGen\.tick\(this, dt, game\)/.test(raidSrc) && /dir = "north"/.test(__wgenSrc)?1:0, 1, 0.001);
+check('服务端提供 /api/world/state 与 /api/world/expand 并落盘 world-state.json',
+  /\/api\/world\/state/.test(__w66Srv) && /\/api\/world\/expand/.test(__w66Srv) && /world-state\.json/.test(__w66Srv)?1:0, 1, 0.001);
+check('每次生成结果参与下一次种子（sha256 链：prevSeed+digest+seq+direction）',
+  /prevSeed \+ '\|' \+ digest \+ '\|' \+ seq \+ '\|' \+ direction/.test(__w66Srv)?1:0, 1, 0.001);
+check('服务端调用 Pollinations 且系统提示词来自 world-prompt',
+  /text\.pollinations\.ai\/openai/.test(__w66Srv) && /gen\.pollinations\.ai\/v1\/chat\/completions/.test(__w66Srv)
+  && /WorldPrompt\.buildWorldMessages/.test(__w66Srv)?1:0, 1, 0.001);
+check('历史记录传给下一片（last 10 + totals + nextHint）',
+  /history: \(st\.history \|\| \[\]\)\.slice\(-10\)/.test(__w66Srv) && /nextHint: last\.nextHint/.test(__w66Srv)?1:0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查

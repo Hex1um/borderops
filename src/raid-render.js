@@ -424,7 +424,7 @@ const RenderRaid = {
     const vw=v.w/z, vh=v.h/z;
 
     // 地图底面
-    ctx.fillStyle="#12191c"; ctx.fillRect(0,0,RAID_MAP_W,RAID_MAP_H);
+    ctx.fillStyle="#12191c"; ctx.fillRect(cam.x-80, cam.y-80, vw+160, vh+160);   // v0.43.0 无限战区：只铺可见区域
 
     /* ---- 地表分区（大块弱色差，让荒野有“地貌”而不是一堵墙一样的纯色） ---- */
     const ZS=560;
@@ -686,6 +686,23 @@ const RenderRaid = {
 
     // 区域明暗（暗斑），落在地面/房间之上、道具之下，制造受光层次
     this._drawAmbient(ctx, cam, vw, vh);
+    /* v0.43.0：AI 生成的新战区底色 / 边界 / 名称（落在地面之上、道具之下） */
+    if(R.world && R.world.sectors && R.world.sectors.length){
+      for(const sec of R.world.sectors){
+        const a=sec.area;
+        if(a.x>cam.x+vw||a.x+a.w<cam.x||a.y>cam.y+vh||a.y+a.h<cam.y) continue;
+        ctx.fillStyle="rgba(64,128,148,0.035)"; ctx.fillRect(a.x,a.y,a.w,a.h);
+        ctx.strokeStyle="rgba(120,200,220,0.18)"; ctx.lineWidth=2;
+        ctx.setLineDash([22,16]); ctx.strokeRect(a.x,a.y,a.w,a.h); ctx.setLineDash([]);
+        ctx.textAlign="left";
+        ctx.font="bold 22px system-ui,sans-serif"; ctx.fillStyle="rgba(150,210,225,0.34)";
+        ctx.fillText("新战区 · "+(sec.name||""), a.x+26, a.y+44);
+        if(sec.worldLandmarks){
+          ctx.font="12px system-ui,sans-serif"; ctx.fillStyle="rgba(170,205,215,0.30)";
+          for(const l of sec.worldLandmarks.slice(0,5)) ctx.fillText(l[0], l[1]+8, l[2]+4);
+        }
+      }
+    }
 
     /* ---- 户外掩体（先画投影再画本体，压实地面） ---- */
     for(const p of R.props){
@@ -1819,89 +1836,99 @@ const RenderRaid = {
     const mx=v.w-mw-(mob?10:20), my=mob?110:(v.h-mh-20);
     ctx.fillStyle="rgba(6,10,14,0.8)"; ctx.fillRect(mx,my,mw,mh);
     ctx.strokeStyle="rgba(120,140,160,0.4)"; ctx.lineWidth=1; ctx.strokeRect(mx,my,mw,mh);
-    const sx=mw/RAID_MAP_W, sy=mh/RAID_MAP_H;
+    /* v0.43.0：小地图按动态世界边界缩放（无限扩展后自动缩小覆盖全部战区） */
+    const wb=R.world||{minX:0,minY:0,maxX:RAID_MAP_W,maxY:RAID_MAP_H};
+    const wW=Math.max(1,wb.maxX-wb.minX), wH=Math.max(1,wb.maxY-wb.minY);
+    const sx=mw/wW, sy=mh/wH;
+    const MX=x=>mx+(x-wb.minX)*sx, MY=y=>my+(y-wb.minY)*sy;
+    // 生成的新战区底块
+    if(R.world && R.world.sectors){
+      for(const sec of R.world.sectors){
+        const a=sec.area;
+        ctx.fillStyle="rgba(70,130,150,0.16)";
+        ctx.fillRect(MX(a.x), MY(a.y), Math.max(2,a.w*sx), Math.max(2,a.h*sy));
+      }
+    }
     // 密林绿底 + 河流蓝带 + 铁路灰线，让小地图能一眼读出地貌
     if(R.forests){
       ctx.fillStyle="rgba(46,74,40,0.55)";
-      for(const fz of R.forests){ ctx.fillRect(mx+fz.x*sx, my+fz.y*sy, Math.max(2,fz.w*sx), Math.max(2,fz.h*sy)); }
+      for(const fz of R.forests){ ctx.fillRect(MX(fz.x), MY(fz.y), Math.max(2,fz.w*sx), Math.max(2,fz.h*sy)); }
     }
     if(R.waterCircles){
       ctx.fillStyle="rgba(56,110,140,0.75)";
       for(let i=0;i<R.waterCircles.length;i+=2){
         const c=R.waterCircles[i];
-        ctx.beginPath(); ctx.arc(mx+c.x*sx, my+c.y*sy, Math.max(1.2,c.r*sx), 0, 6.28); ctx.fill();
+        ctx.beginPath(); ctx.arc(MX(c.x), MY(c.y), Math.max(1.2,c.r*sx), 0, 6.28); ctx.fill();
       }
     }
     if(R.reservoirRect && !R.damOpen){
       const rr=R.reservoirRect;
       ctx.fillStyle="rgba(56,110,140,0.75)";
-      ctx.fillRect(mx+rr.x*sx, my+rr.y*sy, Math.max(2,rr.w*sx), Math.max(2,rr.h*sy));
+      ctx.fillRect(MX(rr.x), MY(rr.y), Math.max(2,rr.w*sx), Math.max(2,rr.h*sy));
     }
-    // 桥梁（浅灰短横条，大桥更亮更粗）—— 小地图上能直接看出过河路线
     if(R.bridges){
       for(const b of R.bridges){
         ctx.fillStyle=b.big?"rgba(230,238,246,0.92)":"rgba(190,200,212,0.75)";
-        ctx.fillRect(mx+(b.x-b.w/2)*sx, my+(b.y-b.h/2)*sy,
-          Math.max(2,b.w*sx), Math.max(1.6,b.h*sy));
+        ctx.fillRect(MX(b.x-b.w/2), MY(b.y-b.h/2), Math.max(2,b.w*sx), Math.max(1.6,b.h*sy));
       }
     }
     if(R.rails){
       ctx.strokeStyle="rgba(170,180,190,0.55)"; ctx.lineWidth=1;
       for(const rl of R.rails){
         ctx.beginPath();
-        for(let s=0;s<rl.pts.length;s++){ const p=rl.pts[s]; if(s===0) ctx.moveTo(mx+p[0]*sx, my+p[1]*sy); else ctx.lineTo(mx+p[0]*sx, my+p[1]*sy); }
+        for(let s=0;s<rl.pts.length;s++){ const p=rl.pts[s]; if(s===0) ctx.moveTo(MX(p[0]), MY(p[1])); else ctx.lineTo(MX(p[0]), MY(p[1])); }
         ctx.stroke();
       }
     }
-    // 野外工棚：小地图上也给个淡点，方便判断哪片空地有掩体可绕
+    if(R.roads){
+      for(const rd of R.roads){
+        if(!rd.gen) continue;
+        ctx.fillStyle="rgba(120,120,110,0.22)";
+        ctx.fillRect(MX(rd.x), MY(rd.y), Math.max(1.5,rd.w*sx), Math.max(1.5,rd.h*sy));
+      }
+    }
     ctx.fillStyle="rgba(120,140,150,0.22)";
-    for(const sh of R.sheds){ ctx.fillRect(mx+sh.x*sx, my+sh.y*sy, Math.max(2,sh.w*sx), Math.max(2,sh.h*sy)); }
+    for(const sh of R.sheds){ ctx.fillRect(MX(sh.x), MY(sh.y), Math.max(2,sh.w*sx), Math.max(2,sh.h*sy)); }
     for(const rm of R.roomRects){
       if(rm.extract){
         const e=R.extracts.find(z=>z.id===rm.id);
         ctx.fillStyle = (e&&e.closed) ? "rgba(120,130,135,0.55)" : "rgba(90,220,140,0.7)";
-      } else ctx.fillStyle="rgba(150,170,190,0.35)";
-      ctx.fillRect(mx+rm.x*sx, my+rm.y*sy, Math.max(2,rm.w*sx), Math.max(2,rm.h*sy));
+      } else ctx.fillStyle=rm.gen?"rgba(150,190,205,0.34)":"rgba(150,170,190,0.35)";
+      ctx.fillRect(MX(rm.x), MY(rm.y), Math.max(2,rm.w*sx), Math.max(2,rm.h*sy));
     }
-    /* v0.23.0：8 个核心 POI —— 淡金底 + 单字标识，一眼看出「哪片值得跑一趟」。
-       单字而不是全名：小地图只有 160×134，写全名会糊成一团。 */
     ctx.font="9px ui-monospace,monospace"; ctx.textAlign="center";
     for(const poi of (typeof RAID_POI!=="undefined"?RAID_POI:[])){
       if(!poi.box) continue;
       ctx.fillStyle="rgba(255,210,80,0.18)";
-      ctx.fillRect(mx+poi.box.x*sx, my+poi.box.y*sy,
+      ctx.fillRect(MX(poi.box.x), MY(poi.box.y),
         Math.max(3,poi.box.w*sx), Math.max(3,poi.box.h*sy));
       ctx.fillStyle="rgba(255,214,110,0.92)";
-      ctx.fillText(poi.tag, mx+poi.cx*sx, my+poi.cy*sy+3);
+      ctx.fillText(poi.tag, MX(poi.cx), MY(poi.cy)+3);
     }
     ctx.textAlign="left";
-    // 空投：亮黄方块，压在所有标识之上
     for(const a of (R.airdrops||[])){
-      const ax2=mx+a.x*sx, ay2=my+a.y*sy;
+      const ax2=MX(a.x), ay2=MY(a.y);
       ctx.fillStyle="#ffd23f";
       ctx.fillRect(ax2-2.5, ay2-2.5, 5, 5);
     }
-
-    // 商店（枪=金 / 材料=绿 / 回收=蓝 / 黑市=紫），一眼决定往哪跑
     for(const s of (R.shops||[])){
       ctx.fillStyle = s.kind==="black"?"#ffd23f":s.kind==="rec"?"#62c8ff":s.kind==="mat"?"#8fe07a":"#ffb44a";
-      const px2=mx+s.x*sx, py2=my+s.y*sy;
+      const px2=MX(s.x), py2=MY(s.y);
       ctx.fillRect(px2-1.6, py2-1.6, 3.2, 3.2);
       ctx.strokeStyle="rgba(0,0,0,0.7)"; ctx.lineWidth=0.8; ctx.strokeRect(px2-1.6, py2-1.6, 3.2, 3.2);
     }
-    // 可互动设施（医疗站=绿 / 弹药=黄 / 泄洪闸=蓝）
     for(const g of (R.gadgets||[])){
       ctx.fillStyle = g.kind==="med"?"#8fe07a":g.kind==="ammo"?"#ffd36a":g.kind==="siren"?"#ff8a5a":"#6fb6e8";
-      const gx2=mx+g.x*sx, gy2=my+g.y*sy;
+      const gx2=MX(g.x), gy2=MY(g.y);
       ctx.fillRect(gx2-1.4, gy2-1.4, 2.8, 2.8);
     }
     for(const o of R.ops){
       if(!o.alive) continue;
       if(o.bounty){
-        ctx.fillStyle="#ffd23f"; ctx.beginPath(); ctx.arc(mx+o.x*sx, my+o.y*sy, 4, 0, 6.28); ctx.fill();
+        ctx.fillStyle="#ffd23f"; ctx.beginPath(); ctx.arc(MX(o.x), MY(o.y), 4, 0, 6.28); ctx.fill();
       } else {
         ctx.fillStyle=o.isPlayer?"#4fd6ff":(o.remote?"#7ee08a":"#ff5a5a");
-        ctx.beginPath(); ctx.arc(mx+o.x*sx, my+o.y*sy, (o.isPlayer||o.remote)?3.5:2.2, 0, 6.28); ctx.fill();
+        ctx.beginPath(); ctx.arc(MX(o.x), MY(o.y), (o.isPlayer||o.remote)?3.5:2.2, 0, 6.28); ctx.fill();
       }
     }
   },

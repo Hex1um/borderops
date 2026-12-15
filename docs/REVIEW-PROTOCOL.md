@@ -165,3 +165,31 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 #### # Verdict（终审）
 - 通过。Boss 紫枪单把掉率 20% → 9%，保底整枪份额 1/4 → 1/8，且只 35% 出紫。
 - 遗留提醒：`verify` 的 1308 条里仍有源码护栏，重构改名时需同步；后续玩法改进建议见对话总结。
+
+### v0.43.0 — 2026-12-15　无限战区（Pollinations+服务端世界记忆链）+ 无主之地式 3D 持枪 + 模型细化
+
+#### # Static（静态）
+- 检查面：`check_version` / `verify`（新增第 66 组 18 条）/ `eslint` / `review:strict` / e2e；
+  新增 world-prompt/world-pack/world-gen；server.js `/api/world/state` 与 `/api/world/expand`；
+  fpview 第一人称持枪与 3D 角色精灵、RaidArt 2D 角色。
+- 就地修复：
+  - 动态世界边界：nav 网格原点偏移支持负坐标、移动/相机/联机坐标不再钳死 13000×9600；
+  - 系统提示词、包校验、备用生成器、服务端落盘与 seed 链 sha256；
+  - 3D 持枪改为粗描边三阶色块（枪身/瞄准镜/手臂/手套），3D 角色精灵与 2D 角色加粗墨线。
+- 发现但不修（需决策）：
+  - 联机新战区实体尚未逐项网络同步（仅房主生成）；静态 GitHub Pages 无服务端，退化直连 + 本地记忆。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：
+  - `node check_version.js` → 全部通过
+  - `node verify.cjs` → 1326 passed / 0 failed
+  - `npx eslint src/` → 0 error
+  - `npm run review:strict` → PASS
+  - `npm run test:e2e` → 42 passed / 0 failed，0 pageerror，0 console.error
+  - 手动接口测试：/api/world/expand 连续两次生成，seq 0→1→2，seed 链变化，world-state.json 落盘 history/totals
+  - 浏览器实测：进入战区后北侧扩展 6400，新增 16 建筑 / 55 敌人 / 60 箱子 / 90 地物；3D 持枪截图已复核
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。注意：Pollinations 免费层限流严格，失败会自动走 fallbackPack 并记录 errors 计数。

@@ -56,7 +56,8 @@ async function waitReady(base, timeoutMs) {
 
   console.log(`[e2e] 启动 server.js（端口 ${port}）`);
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    cwd: ROOT, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore',
+    cwd: ROOT, env: Object.assign({}, process.env, { PORT: String(port), WORLD_GEN_MOCK: '1',
+      WORLD_STATE_FILE: path.join(ROOT, 'dist', 'e2e-world-state.json') }), stdio: 'ignore',
   });
   let serverExited = false;
   server.on('exit', () => { serverExited = true; });
