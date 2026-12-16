@@ -750,6 +750,24 @@ const RenderRaid = {
       }
     }
 
+    /* v0.47.0：风暴禁区禁区 —— 锁定红圈 / 肃清绿圈，世界层标记（CFG.raidMinimap 默认关） */
+    if(R.windblind){
+      const wb=R.windblind;
+      if(wb.x>cam.x-320 && wb.x<cam.x+vw+320 && wb.y>cam.y-320 && wb.y<cam.y+vh+320){
+        const pulse=0.5+0.5*Math.sin(raidElapsed(R)*2.6);
+        const col=wb.unlocked ? "143,224,122" : "224,90,74";
+        ctx.strokeStyle="rgba("+col+","+(0.55+0.3*pulse).toFixed(3)+")";
+        ctx.lineWidth=3;
+        ctx.beginPath(); ctx.arc(wb.x, wb.y, 170+14*pulse, 0, 6.2832); ctx.stroke();
+        ctx.fillStyle="rgba("+col+",0.05)";
+        ctx.beginPath(); ctx.arc(wb.x, wb.y, 170, 0, 6.2832); ctx.fill();
+        ctx.fillStyle="rgba("+col+",0.9)";
+        ctx.font="bold 15px system-ui,sans-serif"; ctx.textAlign="center";
+        ctx.fillText(wb.unlocked ? "已肃清 · 可开箱" : "禁区 · 肃清后开箱", wb.x, wb.y-186);
+        ctx.textAlign="left";
+      }
+    }
+
     // 撤离点（撤离区式：关闭=灰、付费=金、开放=绿）
     for(const e of R.extracts){
       const pulse=0.5+0.5*Math.sin(M.now()*3);
@@ -1619,6 +1637,23 @@ const RenderRaid = {
         marks.push({ sx, sy, dd,
           label:"空投 "+a.name+(dd>=1000? " "+(dd/1000).toFixed(1)+"k":" "+Math.round(dd)) });
       }
+      /* v0.47.0：禁区方位信标（红=守卫未清，绿=可开箱），与空投同层防漏看 */
+      if(R.windblind){
+        const wb=R.windblind;
+        const dd=M.dist(p.x,p.y,wb.x,wb.y);
+        let sx, sy;
+        if(is3){
+          const rel=M.normAngle(Math.atan2(wb.y-p.y, wb.x-p.x) - (ViewMode.yaw||0));
+          const rr=Math.min(v.w,v.h)*0.33;
+          sx=cx0 + Math.sin(rel)*rr; sy=cy0 - Math.cos(rel)*rr;
+        }else{
+          sx=M.clamp((wb.x-R.camera.x)*(game.zoom||1), mgx, v.w-mgx);
+          sy=M.clamp((wb.y-R.camera.y)*(game.zoom||1), mgy+72, v.h-mgy-48);
+        }
+        marks.push({ sx, sy, dd, wb:true,
+          label:wb.unlocked ? "禁区·可开箱 "+(dd>=1000?(dd/1000).toFixed(1)+"k":Math.round(dd))
+                             : "风暴禁区 "+(dd>=1000?(dd/1000).toFixed(1)+"k":Math.round(dd)) });
+      }
       /* 方位相近的几个空投会落在同一片屏幕位置，标签会叠成一坨。
          按 y 排序后逐条下推：只要和上一条水平接近且垂直间隔不够，就往下让 19px。 */
       marks.sort((a,b)=>a.sy-b.sy);
@@ -1630,7 +1665,7 @@ const RenderRaid = {
         const ang=Math.atan2(m.sy-cy0, m.sx-cx0);
         ctx.save();
         ctx.translate(m.sx, m.sy); ctx.rotate(ang);
-        ctx.fillStyle="#ffd23f";
+        ctx.fillStyle=m.wb ? (R.windblind && R.windblind.unlocked ? "#8fe07a" : "#ff5a4a") : "#ffd23f";
         ctx.beginPath(); ctx.moveTo(11,0); ctx.lineTo(-6,6.5); ctx.lineTo(-6,-6.5); ctx.closePath(); ctx.fill();
         ctx.restore();
         ctx.font=(mob?"bold 10px":"bold 11px")+" system-ui,sans-serif";
@@ -1638,7 +1673,7 @@ const RenderRaid = {
         const tw=ctx.measureText(m.label).width;
         ctx.fillStyle="rgba(14,11,4,0.82)";
         ctx.fillRect(m.sx-tw/2-6, m.sy+11, tw+12, 16);
-        ctx.fillStyle="#ffd23f";
+        ctx.fillStyle=m.wb ? (R.windblind && R.windblind.unlocked ? "#8fe07a" : "#ff9a8a") : "#ffd23f";
         ctx.fillText(m.label, m.sx, m.sy+23);
       }
       ctx.textAlign="left";
@@ -1910,6 +1945,14 @@ const RenderRaid = {
       const ax2=MX(a.x), ay2=MY(a.y);
       ctx.fillStyle="#ffd23f";
       ctx.fillRect(ax2-2.5, ay2-2.5, 5, 5);
+    }
+    /* v0.47.0：禁区菱形（红=守卫未清，绿=可开箱） */
+    if(R.windblind){
+      const wb=R.windblind, wx2=MX(wb.x), wy2=MY(wb.y);
+      ctx.fillStyle=wb.unlocked?"#8fe07a":"#ff5a4a";
+      ctx.beginPath();
+      ctx.moveTo(wx2, wy2-5.5); ctx.lineTo(wx2+5.5, wy2); ctx.lineTo(wx2, wy2+5.5); ctx.lineTo(wx2-5.5, wy2);
+      ctx.closePath(); ctx.fill();
     }
     for(const s of (R.shops||[])){
       ctx.fillStyle = s.kind==="black"?"#ffd23f":s.kind==="rec"?"#62c8ff":s.kind==="mat"?"#8fe07a":"#ffb44a";

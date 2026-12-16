@@ -256,7 +256,7 @@ function sanitizeAI(o){
 }
 
 // 允许客户端发出的类型；join/leave/host/start 是服务端保留事件，客户端一律不能伪造。
-const CLIENT_EVENT_TYPES = new Set(['hitai','hitpeer','dmg','loot','shot','corpse','extract','dead','chat']);
+const CLIENT_EVENT_TYPES = new Set(['hitai','hitpeer','dmg','loot','shot','corpse','extract','dead','chat','zoneclear']);
 
 function sanitizeEvent(room, peer, ev){
   if(!ev || typeof ev!=='object') return null;

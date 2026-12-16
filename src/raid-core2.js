@@ -637,9 +637,19 @@ Object.assign(Raid, {
       this._surge(this.surgeIdx);
     }
 
+    /* v0.47.0：风暴禁区禁区生成触发（确定性时钟，两端同跑 → 容器同序同长）。
+       解锁判定只认房主（客户端经 zoneclear 事件同步），所以 _windblindTick 放 hostSim 分支。 */
+    if(!this._wbSpawned && (this.raidDuration-this.timer)>=RAID_WB_TRIGGER){
+      this._wbSpawned=true;
+      raidWindblindSpawn(this, this.raidDuration-this.timer);
+    }
+
     // 世界模拟只由房主（或单机）负责；客户端只接收快照
     const hostSim = !this.online || (typeof Net!=="undefined" && Net.isHost);
     if(hostSim){
+      // v0.47.0：风暴禁区解锁判定（房主权威；客户端经 zoneclear 事件同步）
+      this._windblindTick();
+
       // 服务器背景交火（模拟其他玩家互相击杀 / 撤离）
       this.serverT-=dt;
       if(this.serverT<=0){ this.serverT=RNG.fr(26,42); this._backgroundFight(); }

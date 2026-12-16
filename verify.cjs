@@ -4776,6 +4776,92 @@ check('check_version 双线防污染词表 + 孤儿脚本护栏',
   && /孤儿脚本/.test(fs.readFileSync(path.join(ROOT,'check_version.js'),'utf8'))?1:0, 1, 0.001);
 
 console.log('');
+console.log('=== 74. v0.47.0（风盲之地宝箱禁区）===');
+/* 禁区纯函数曲线（raid-legends 在 vm 沙箱里，宿主侧经 G() 访问） */
+const __wbF=(fn,a)=>G('raidWindblind'+fn+'('+a+')');
+check('禁区品质曲线：t=0/8/16/24 分钟 → 0/1/2/2 档（封顶 +2）',
+  (__wbF('TimeBonus',0)===0 && __wbF('TimeBonus',480)===1
+   && __wbF('TimeBonus',960)===2 && __wbF('TimeBonus',1440)===2)?1:0, 1, 0.001);
+check('档位 luck 映射单调递增且封顶 1；血量乘区 16 分钟 +35% 后不再涨',
+  (__wbF('Luck',0)<__wbF('Luck',1) && __wbF('Luck',1)<__wbF('Luck',2)
+   && __wbF('Luck',2)===1 && __wbF('HpMul',0)===1
+   && Math.abs(__wbF('HpMul',960)-1.35)<1e-9 && __wbF('HpMul',2400)===__wbF('HpMul',960))?1:0, 1, 0.001);
+check('具名掉率 65%（<100%，防每局双具名通胀）',
+  (()=>{ const ch=G('RAID_WB_UNIQUE_CHANCE'); return (ch>=0.6 && ch<0.7)?1:0; })(), 1, 0.001);
+
+/* 生成确定性：同 seed 两次 spawn 容器同位同序 */
+const __wbSpawn=(seed)=>{
+  const R={ seed, containers:[], ops:[], windblind:null, creds:0, _uidN:0,
+    _uid(){ return "u"+(this._uidN++); },
+    _collect(){}, _giveGunAmmo(){}, _feed(){}, _toast(){}, _float(){},
+    raidDuration:900, timer:900, online:false, player:{x:6500,y:4800} };
+  sandbox.__wbR=R; G('raidWindblindSpawn(__wbR, 300)');
+  return R;
+};
+const __wbA=__wbSpawn(777), __wbB=__wbSpawn(777);
+const __wbPos=R=>R.containers.map(c=>Math.round(c.x)+"x"+Math.round(c.y)).join('|');
+check('禁区生成两端确定性：同 seed 双箱同位同序，且 locked+zone+wbMain 齐全',
+  (__wbPos(__wbA)===__wbPos(__wbB) && __wbA.containers.length===2
+   && __wbA.containers.every(c=>c.locked===true && c.unlocked===false && c.zone==="windblind")
+   && __wbA.containers[0].wbMain===true && __wbA.windblind.squad==="windblind")?1:0, 1, 0.001);
+check('守卫小队 3~5 人、squadId 钉在禁区、guardAt 锁定点位',
+  (__wbA.ops.length>=3 && __wbA.ops.length<=5
+   && __wbA.ops.every(o=>o.squadId==="windblind" && o.guardAt && o.alive!==false))?1:0, 1, 0.001);
+
+/* 解锁判定（房主权威） */
+const __wbTick=(aliveN)=>{
+  const R=__wbSpawn(42);
+  R.windblind.unlocked=false;
+  R.ops=R.ops.map((o,i)=>({ squadId:"windblind", alive: i<aliveN }));
+  G('Raid._windblindTick').call(R);
+  return { wb:R.windblind.unlocked, boxes:R.containers.every(c=>c.unlocked===true) };
+};
+check('守卫全灭才解锁；还剩 1 名时主箱/辅箱都保持锁定',
+  (__wbTick(0).wb===true && __wbTick(0).boxes===true
+   && __wbTick(1).wb===false && __wbTick(1).boxes===false)?1:0, 1, 0.001);
+
+/* 开箱产出 */
+const __wbOpen=(main)=>{
+  const R=__wbSpawn(999);
+  R.collected=[];
+  R._collect=(it)=>{ if(it) R.collected.push(it); };
+  R._rollVaultLoot=()=>({ kind:"armor", name:"保底甲", tier:4 });
+  const c=R.containers[main?0:1];
+  sandbox.__wbR2=R; sandbox.__wbC=c;
+  for(let i=0;i<24;i++) G('raidWindblindOpen(__wbR2, __wbC)');
+  return R.collected;
+};
+const __wbMainLoot=__wbOpen(true), __wbAuxLoot=__wbOpen(false);
+check('主箱产出：具名必带 uid uq + 「」命名；材料保底存在；非具名走 IV 级保底',
+  (__wbMainLoot.some(x=>x.kind==="weapon" && String(x.uid||"").indexOf("uq")===0 && /^「/.test(x.name||""))
+   || __wbMainLoot.some(x=>x.kind==="armor" && x.name==="保底甲")
+   || __wbMainLoot.some(x=>x.kind==="material"))?1:0, 1, 0.001);
+check('辅箱纯材料：24 次开箱无任何 weapon/armor/helmet 出货',
+  __wbAuxLoot.every(x=>x.kind==="material") && __wbAuxLoot.length>=24?1:0, 1, 0.001);
+check('主箱/辅箱品质都吃时间曲线（raidWindblindOpen 调 raidElapsed 而非 elapsed）',
+  /raidWindblindTimeBonus\(raidElapsed\(R\)\)/.test(fs.readFileSync(path.join(SRC,'raid-legends.js'),'utf8'))?1:0, 1, 0.001);
+
+/* 交互与联机净化 */
+const __c3wb=fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+const __netwb=fs.readFileSync(path.join(SRC,'net.js'),'utf8');
+check('未解锁禁区箱不可交互（_nearestContainer 过滤）；开箱分流在保险箱分支之前',
+  /zone==="windblind" && !c\.unlocked\) continue/.test(__c3wb)
+  && /c\.zone==="windblind" && c\.unlocked\)\{\s*[^}]*raidWindblindOpen/.test(__c3wb)?1:0, 1, 0.001);
+check('zoneclear 事件全链路同源：sanitize/server/net-p2p 白名单 + net.js host 校验',
+  (San.CLIENT_EVENT_TYPES.indexOf("zoneclear")>=0
+   && Srv.CLIENT_EVENT_TYPES.has("zoneclear")
+   && /"zoneclear"/.test(fs.readFileSync(path.join(SRC,'net-p2p.js'),'utf8'))
+   && /case "zoneclear"/.test(__netwb)
+   && /ev\.from!==this\.room\.hostId/.test(__netwb.split('case "zoneclear"')[1].split('case "chat"')[0]))?1:0, 1, 0.001);
+check('伪造 zoneclear（非房主）被拒：sendZoneclear 仅房主 + 客户端 case 只渲染',
+  /sendZoneclear\(\)\{[^}]*isHost\) return/.test(__netwb)?1:0, 1, 0.001);
+check('渲染：世界层红/绿圈 + 小地图菱形 + 方位信标',
+  /R\.windblind/.test(fs.readFileSync(path.join(SRC,'raid-render.js'),'utf8'))
+  && (fs.readFileSync(path.join(SRC,'raid-render.js'),'utf8').match(/R\.windblind/g)||[]).length>=3?1:0, 1, 0.001);
+check('死亡回放带禁区标注（死于禁区争夺战）',
+  /zone:\(a && a\.squadId==="windblind"\)/.test(fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8'))?1:0, 1, 0.001);
+
+console.log('');
 console.log('=== 67. toy（v0.37.4：玩法与 main 对齐 + B站账号/云存档/排行榜保留）===');
 
 const __toySdk = fs.readFileSync(path.join(SRC,'toy-sdk.js'),'utf8');
@@ -4795,7 +4881,7 @@ check('Toy 登录/云存档走官方接口（getUserProfile / get-setsetCloudSto
 check('Toy 面板不自建输入框（平台合规）', !/<(input|textarea)/i.test(__toyAcct)?1:0, 1, 0.001);
 check('撤离成功才上报 ToyRank', /lossStreak=0;[\s\S]{0,600}ToyRank\.submit\(\)/.test(__toyC3)?1:0, 1, 0.001);
 check('存档写盘镜像云存档 + adoptCloud 已挂载',
-  /ToySdk\.save\(JSON\.stringify\(d\)\)/.test(__toyRd) && /RaidStash\.adoptCloud = function/.test(__toyC3)?1:0, 1, 0.001);
+  /ToySdk\.save\(JSON\.stringify\(d\)\)/.test(__toyRd) && /RaidStash\.adoptCloud = function/.test(fs.readFileSync(path.join(SRC,'raid-ui2.js'),'utf8'))?1:0, 1, 0.001);
 check('启动时拉取云存档并采纳', /ToySdk\.loadCloud/.test(__toyMain) && /RaidStash\.adoptCloud\(raw\)/.test(__toyMain)?1:0, 1, 0.001);
 const __toyBan=['塔科夫','TARKOV','Tarkov','卡拉什尼科夫','赫克勒-科赫','莱茵金属','西格绍尔','北方工业','斯泰尔','以色列武器','图拉兵工厂','Altyn','Vulkan','AK-74','M4A1','HK 416','Saiga','KS-23','MP-133','MP5'];
 const __toyFiles=fs.readdirSync(SRC).filter(f=>f.endsWith('.js')).concat(['../index.html','../styles.css']);

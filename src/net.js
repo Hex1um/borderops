@@ -438,6 +438,11 @@ const Net = {
     if(!this.isHost) return;
     this.sendEvent("corpse", { x:Math.round(x), y:Math.round(y), n:name||"PMC", d:drops||[] });
   },
+  /* v0.47.0：风暴禁区肃清广播（仅房主；客户端收到后解锁本地禁区箱） */
+  sendZoneclear(){
+    if(!this.isHost) return;
+    this.sendEvent("zoneclear", { id:"windblind" });
+  },
   sendLoot(index, name){
     this.sendEvent("loot", { i:index, by:this.name, n:name||"" });
   },
@@ -536,6 +541,16 @@ const Net = {
         const nx=S?S.num(d.x,0,20000):d.x, ny=S?S.num(d.y,0,20000):d.y;
         R.containers.push({ x:nx==null?d.x:nx, y:ny==null?d.y:ny, tier:2, searched:false, body:true,
           drops, cash:0, botName:(S?S.text(d.n,24):null)||"PMC" });
+        break;
+      }
+      case "zoneclear": {
+        /* 只认房主的肃清快照，客户端只渲染解锁态（review §6.E 联机约束） */
+        if(this.room && this.room.hostId && ev.from!==this.room.hostId) break;
+        if(R.windblind) R.windblind.unlocked=true;
+        for(const c of R.containers){
+          if(c.zone==="windblind") c.unlocked=true;
+        }
+        R._feed("禁区", "风暴禁区已肃清，宝箱解锁", "", false, "extract");
         break;
       }
       case "chat": {

@@ -1559,3 +1559,16 @@ Object.assign(RenderRaid, {
     ctx.restore();
   },
 });
+
+/* v0.37.0：Toy 云存档冷启动采纳（放这里避免 raid-data 超 1999 行分片上限） */
+RaidStash.adoptCloud = function(raw){
+  try{
+    const d = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if(!d || typeof d !== "object" || !Array.isArray(d.weapons)) return false;
+    const local = Store.getJSON(RaidStash.KEY, null,
+      v => v && typeof v === "object" && !Array.isArray(v) && Array.isArray(v.weapons)) || {};
+    if((d._ts || 0) <= (local._ts || 0)) return false;
+    Store.setJSON(RaidStash.KEY, d);
+    return true;
+  }catch(e){ return false; }
+};

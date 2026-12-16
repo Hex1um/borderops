@@ -506,3 +506,120 @@ function raidBuybackBuy(stash, idx, now){
   stash.buyback=(stash.buyback||[]).filter(x=>x!==b);
   return { ok:true, item:it };
 }
+
+/* =========================================================================
+ * v0.47.0 — 「风暴禁区」宝箱禁区（review §6.E 传奇宝箱禁区）
+ *   · 局内 240s 在 POI 锚点落一处禁区：1 主箱 + 1 辅箱 + 3~5 人守卫小队（含精英）；
+ *   · 清剿区域内全部守卫（squadId 全灭）主箱才解锁；辅箱不需要击杀、但纯材料；
+ *   · 主箱 65% 出具名装备（RAID_UNIQUES 池），品质随局内时间递增：
+ *     每 8 分钟 +1 档、封顶 +2 —— 时钟读 raidElapsed（raidDuration - timer），
+ *     禁用 elapsed（仅房主推进，两端会分叉），与 v0.23.0 时间品质曲线同一约束；
+ *   · 守卫强度随出现时间上涨：血量乘区 1.0→1.35（16 分钟封顶）、精英 1→2 名；
+ *   · 联机：禁区生成两端确定性（seed 派生 LCG，同 _surge 约束）；解锁判定房主权威，
+ *     客户端经 zoneclear 事件同步（sanitize CLIENT_EVENT_TYPES + net.js host 校验）。
+ *   ⚠️ toy 分支须按 check_version 词表改用合规原创地名（无主之地3 专有地名，合规红线）。
+ * ========================================================================= */
+const RAID_WB_TRIGGER = 240;            // 局内 4 分钟出现
+const RAID_WB_SQUAD   = "windblind";
+const RAID_WB_NAME    = "风暴禁区";
+const RAID_WB_GUARDS  = [3, 5];
+const RAID_WB_UNIQUE_CHANCE = 0.65;     // 主箱具名掉率（不是 100%，防具名通胀）
+
+/* 品质曲线（纯函数，verify 断言用）：t=0/8/16/24 分钟 → 0/1/2/2 档 */
+function raidWindblindTimeBonus(elapsedSec){
+  return Math.min(2, Math.floor(Math.max(0, elapsedSec||0) / 480));
+}
+/* 档位映射到 raidRollUnique 的 luck（0.1→maxT5、0.55→maxT6、1.0→maxT8） */
+function raidWindblindLuck(bonus){
+  return M.clamp(0.1 + (bonus||0) * 0.45, 0, 1);
+}
+/* 守卫血量乘区：16 分钟 +35% 封顶（防「挂机憋品质再白嫖守卫」） */
+function raidWindblindHpMul(elapsedSec){
+  return 1 + 0.35 * M.clamp(Math.max(0, elapsedSec||0) / 960, 0, 1);
+}
+
+/* 落禁区：确定性 LCG（固定盐，与涌潮错开）；容器两端必须同序同长（Net.sendLoot 用 indexOf） */
+function raidWindblindSpawn(R, elapsedSec){
+  const rnd=raidSurgeRand(((R.seed||0)>>>0) + 0x5f3c6f19);
+  const poi=RAID_POI[Math.floor(rnd()*RAID_POI.length)%RAID_POI.length];
+  const x=M.clamp(poi.drop[0]+(rnd()-0.5)*140, 90, RAID_MAP_W-90);
+  const y=M.clamp(poi.drop[1]+(rnd()-0.5)*140, 90, RAID_MAP_H-90);
+  R.containers.push({ id:"wb-main", x, y, tier:5, kind:"weapon", zone:RAID_WB_SQUAD,
+    locked:true, unlocked:false, searched:false, drop:null, poi:poi.id, wbMain:true });
+  R.containers.push({ id:"wb-aux", x:M.clamp(x+70,60,RAID_MAP_W-60), y:M.clamp(y+52,60,RAID_MAP_H-60),
+    tier:3, kind:"random", zone:RAID_WB_SQUAD, locked:true, unlocked:false, searched:false, drop:null, poi:poi.id });
+  R.windblind={ x, y, name:RAID_WB_NAME, poi:poi.id, squad:RAID_WB_SQUAD,
+    spawnedAt:Math.round(elapsedSec||0), unlocked:false };
+  raidWindblindGuards(R, x, y, elapsedSec);
+  R._feed("禁区", RAID_WB_NAME+"已现身："+poi.name+"附近（"+Math.round(x)+" / "+Math.round(y)+"），肃清守卫后宝箱解锁",
+    "", false, "warn");
+  R._toast(RAID_WB_NAME+"：传奇宝箱禁区出现，小地图可见", "#ff8a5a");
+}
+
+/* 守卫小队：绕双箱 80~150px 落位，guardAt 钉点巡逻；出现越晚越强 */
+function raidWindblindGuards(R, x, y, elapsedSec){
+  const hpMul=raidWindblindHpMul(elapsedSec);
+  const n=RNG.ri(RAID_WB_GUARDS[0], RAID_WB_GUARDS[1]);
+  const elites=raidWindblindTimeBonus(elapsedSec)>=1 ? 2 : 1;
+  const tags=["压制的","穿甲的","疾跑的","铁壁的","夜视的","狂暴的"];
+  const names=["禁区守卫","看守长","扫荡者","封锁手","猎人"];
+  for(let i=0;i<n;i++){
+    const a=(Math.PI*2/n)*i + RNG.fr(-0.3,0.3), rr=RNG.fr(80,150);
+    const px=M.clamp(x+Math.cos(a)*rr, 60, RAID_MAP_W-60);
+    const py=M.clamp(y+Math.sin(a)*rr, 60, RAID_MAP_H-60);
+    const elite=i<elites;
+    const g=blGunGen(RNG.ri(elite?13:10, elite?17:14), { type:RNG.pick(["rifle","smg","shotgun"]), rarity:elite?"purple":"blue" });
+    g.uid=R._uid(); g.kind="weapon";
+    const at=elite?RNG.ri(3,4):RNG.ri(2,3), ht=elite?RNG.ri(2,3):RNG.ri(1,2);
+    const guard=new RaidOperator({
+      id:"wb-guard-"+i, cls:"pmc",
+      name:(elite?"★ ":"")+RNG.pick(names)+"·"+RNG.pick(tags),
+      x:px, y:py, angle:M.angle(px,py,x,y), r:14,
+      speed:RNG.fr(132,150), hp:Math.round(RNG.ri(120,160)*hpMul), color:"#c96a3a",
+      gun:g,
+      armor:RAID_ARMORS[at].maxArmor, dr:RAID_ARMORS[at].dr, armorTier:at,
+      helmetArmor:RAID_HELMETS[ht].maxArmor, helmetDr:RAID_HELMETS[ht].dr, helmetTier:ht,
+      smart:true, elite:elite, creds:RNG.ri(90,220), lootLimit:4,
+    });
+    guard.guardAt={ x, y };
+    guard.squadId=RAID_WB_SQUAD;
+    R.ops.push(guard);
+  }
+  R._feed("禁区", RAID_WB_NAME+"驻守 "+n+" 人（含 "+elites+" 名精锐），全灭后主箱解锁", "", false, "warn");
+}
+
+/* 开主箱：65% 具名（档位随时间）+ 高级保底；辅箱纯材料（防双具名通胀） */
+function raidWindblindOpen(R, c){
+  const bonus=raidWindblindTimeBonus(raidElapsed(R));
+  const luck=raidWindblindLuck(bonus);
+  if(c.wbMain){
+    let got=null;
+    if(RNG.chance(RAID_WB_UNIQUE_CHANCE)){
+      got=raidRollUnique(luck);
+      R._collect(got, c.x, c.y);
+      if(got.kind==="weapon") R._giveGunAmmo(got, c.x, c.y);
+      R._feed("禁区", "传奇入手：「"+(got.uniqTitle||got.name||"具名装备")+"」（"+(got.qName||"")+"，时间加成 +"+bonus+" 档）",
+        "", false, "extract");
+    } else {
+      got=R._rollVaultLoot(4, c.x, c.y);       // 非具名保底：IV 级箱品质
+      if(got) R._collect(got, c.x, c.y);
+      R._feed("禁区", "传奇宝箱开出了高级装备（这次没有具名，时间加成仍生效）", "", false, "info");
+    }
+    /* 材料保底：2 件，品质吃同一条时间曲线 */
+    for(let i=0;i<2;i++){
+      const m=raidMakeMaterial(luck);
+      R._collect(m, c.x, c.y);
+    }
+    R._float(c.x, c.y-64, "风暴禁区 · 宝箱已开启", "#ffd23f");
+  } else {
+    /* 辅箱：2~3 件材料 + 一小笔现金，不出装备 */
+    const n=RNG.ri(2,3);
+    for(let i=0;i<n;i++){
+      const m=raidMakeMaterial(Math.max(0, luck-0.2));
+      R._collect(m, c.x, c.y);
+    }
+    const cash=RNG.ri(120,260);
+    R.creds+=cash;
+    R._float(c.x, c.y-46, "+₽"+cash+"（辅箱材料）", "#8fe07a");
+  }
+}
