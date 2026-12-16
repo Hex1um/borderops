@@ -307,3 +307,21 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 #### # Verdict（终审）
 - 通过。第二波（Ping 标记 / 倒地救援 / 战报卡片 / 声纹 / 动态撤离条件）按路线图另行排期。
 
+
+### v0.47.0 — 2026-12-16　风盲之地宝箱禁区（review §6.E）
+
+#### # Static（静态）
+- 检查面：raid-legends 禁区模块（纯函数曲线/spawn/guards/open）、core2 触发与 hostSim tick、
+  core3 开箱分流与 _nearestContainer 过滤、sanitize/server/net-p2p/net 四层 zoneclear 白名单、
+  render 三层标记、verify 第 74 组 14 条。
+- 就地修复：禁区箱免钥匙（不走 _useKey）；raid-core3 行数 2001→1999（护栏内）。
+- 发现但不修（需决策）：econ_probe 尚未加「禁区并入后单趟 EV」监控项（review 建议，待第二波）。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：verify 1365 passed / 0 failed；eslint 0；实机 4 守卫生成 → 全灭解锁 → 2.5s 开箱 → 无 pageerror。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。toy 侧按合规改名「风暴禁区」，词表双向拦截。
+

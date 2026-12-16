@@ -64,6 +64,7 @@ Object.assign(Raid, {
     let best=null, bd=range*range;
     for(const c of this.containers){
       if(c.searched) continue;
+      if(c.zone==="windblind" && !c.unlocked) continue;   // v0.47.0：禁区宝箱未解锁不可交互
       if(!raidContainerVisible(this,c)) continue;   // v0.26.0：光外 / 远处的箱子摸不到
       const dd=M.dist2(x,y,c.x,c.y);
       if(dd<bd){ bd=dd; best=c; }
@@ -719,7 +720,8 @@ Object.assign(Raid, {
 
   /* ----------------------------- 搜索补给 ----------------------------- */
   // 搜索耗时：保险箱按等级加长（V 级要撬 3.3 秒），普通箱 1.1 秒，地面物品堆几乎瞬拾
-  _searchNeed(c){ return c && c.ground ? 0.3 : (c && c.airdrop) ? 1.5 : ((c && c.locked) ? (1.6 + M.clamp(c.lockLv||1,1,5)*0.35) : 1.1); },
+  /* v0.47.0：禁区箱不撬锁 —— 解锁=肃清守卫；主箱 2.5s / 辅箱 1.2s */
+  _searchNeed(c){ if(c && c.zone==="windblind") return c.wbMain ? 2.5 : 1.2; return c && c.ground ? 0.3 : (c && c.airdrop) ? 1.5 : ((c && c.locked) ? (1.6 + M.clamp(c.lockLv||1,1,5)*0.35) : 1.1); },
   _searchUpdate(dt){
     if(!this.search) return;
     const { c }=this.search;
@@ -756,8 +758,8 @@ Object.assign(Raid, {
         const woke = this._noise(c.x, c.y, nR, this.player);
         if(woke>0) this._float(this.player.x, this.player.y-58, "动静引来 "+woke+" 个敌人", "#ffb35a");
       }
-      // 开锁：消耗一次钥匙耐久
-      if(c.locked){
+      // 开锁：消耗一次钥匙耐久（禁区箱不走钥匙 —— 解锁条件是肃清守卫）
+      if(c.locked && !c.zone){
         const k=this._useKey(c.lockLv||1);
         if(k) this._float(c.x, c.y-30, k.name+" 开锁", k.color||"#8fe07a");
       }
@@ -777,7 +779,10 @@ Object.assign(Raid, {
         /* v0.40.3：品质从「V 级军火箱（保底 T7）」降到「III 级箱（保底 T2）」，
            价值改由「守卫小队 + AI 争抢」提供，见 raid-legends 的 raidAirdropOpen。 */
         raidAirdropOpen(this, c);
-      } else if(c.locked){
+      } else if(c.zone==="windblind" && c.unlocked){
+        /* v0.47.0：风盲之地宝箱 —— 主箱具名/高级 + 材料保底；辅箱纯材料。见 raid-legends。 */
+        raidWindblindOpen(this, c);
+      } else if(c.locked && !c.zone){
         // 上锁保险箱：按 lockLv 决定件数与品质（等级越高装备越好），并稳定出卢布
         const lv=M.clamp(c.lockLv||1,1,5);
         /* v0.25.0：「高等级箱子物品变好」—— 件数从「3 级 +1 / 5 级 +2」改成
@@ -1458,6 +1463,20 @@ Object.assign(Raid, {
    * 关键约束：容器表两端必须一致（Net.sendLoot 用 containers.indexOf 定位），
    * 所以这里既不能用全局 RNG（两端状态不同），也不能用 _openPointInRoom（内部吃 RNG）。
    * 落点因此取自 seed 派生的局部 LCG + POI 手工指定的开阔锚点。 */
+  /* v0.47.0：风盲之地解锁判定（仅房主/单机执行）。以「区域内守卫全灭」为条件，
+     不是计时器；守卫中途新增（增援落入禁区小队不算 —— 增援 squadId 不同）不误判。 */
+  _windblindTick(){
+    const wb=this.windblind;
+    if(!wb || wb.unlocked) return;
+    const alive=(this.ops||[]).some(o=>o.alive && o.squadId===RAID_WB_SQUAD);
+    if(alive) return;
+    wb.unlocked=true;
+    for(const c of this.containers) if(c.zone===RAID_WB_SQUAD) c.unlocked=true;
+    this._feed("禁区", RAID_WB_NAME+"已肃清，宝箱解锁（红标转绿）", "", false, "extract");
+    this._toast(RAID_WB_NAME+"：宝箱已解锁", "#8fe07a");
+    if(typeof Net!=="undefined" && Net.isHost && Net.sendEvent) Net.sendEvent("zoneclear", { id:RAID_WB_SQUAD });
+  },
+
   _surge(n){
     if(!this.airdrops) this.airdrops=[];
     const rnd=raidSurgeRand(((this.seed||0)>>>0) + ((n*2654435761)>>>0));

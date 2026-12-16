@@ -23,7 +23,7 @@
   var MAX_EVENT_DATA = 32 * 1024;
 
   /* 允许客户端发出的事件类型（join/leave/host/start 是服务端保留字，客户端不可伪造） */
-  var CLIENT_EVENT_TYPES = ["hitai", "hitpeer", "dmg", "loot", "shot", "corpse", "extract", "dead", "chat"];
+  var CLIENT_EVENT_TYPES = ["hitai", "hitpeer", "dmg", "loot", "shot", "corpse", "extract", "dead", "chat", "zoneclear"];
 
   /* corpse 掉落物允许进入背包的 kind —— 与 raid.js::_collect 的分流一致。
    * 不在此集合的对象整项丢弃，杜绝伪造 item 类型。 */

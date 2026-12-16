@@ -131,7 +131,7 @@ const Raid = {
     this.inv={weapons:[],armors:[],helmets:[],shields:[],parts:[],materials:[],meds:[],cores:[],receivers:[],keys:[],ammo:{}};
     this.uidN=0;
     this.elapsed=0; this.reinforceT=0; this._squadN=0;
-    this.surgeIdx=0; this.airdrops=[];
+    this.surgeIdx=0; this.airdrops=[]; this._wbSpawned=false; this.windblind=null;
     this.spawnGrace=8;                        // 开局 8 秒 AI 不主动锁定（玩家先开枪即失效）
     this.spectate=false; this._ended=false; this._ambOn=false;
 
@@ -1807,6 +1807,7 @@ const Raid = {
       name: a ? (a.name||label||"未知目标") : "",
       label,
       dist: a ? Math.round(M.dist(p.x,p.y,a.x,a.y) / 30) : 0,   // v0.45.0：30px≈1m，此前 px 当 m 虚高
+      zone:(a && a.squadId==="windblind") ? "风盲之地" : "",    // v0.47.0：禁区争夺战阵亡标注
       hits: target.hitN||0,
       /* 累计伤害按「实际能打掉的血量」封顶：原始累加会把溢出伤害也算进去，
          结算页出现「-100039」这种数字只会让人困惑，读起来也不像塔科夫。 */

@@ -283,7 +283,7 @@ const NetP2P = {
     if(Array.isArray(msg.events)){
       // v0.22.0：白名单与 server.js / src/sanitize.js 共用同一份规则
       const allow=new Set((typeof Sanitize!=="undefined" && Sanitize.CLIENT_EVENT_TYPES)
-        || ["hitai","hitpeer","dmg","loot","shot","corpse","extract","dead","chat"]);
+        || ["hitai","hitpeer","dmg","loot","shot","corpse","extract","dead","chat","zoneclear"]);
       for(const ev of msg.events.slice(0,40)){
         if(!ev || !allow.has(ev.type)) continue;
         let data=ev.data||null;
