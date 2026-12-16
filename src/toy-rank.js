@@ -133,7 +133,7 @@ const ToyRank = {
 
     const list=p.querySelector("#toy-rank-list");
     const foot=p.querySelector("#toy-rank-foot");
-    const board=this.BOARDS[this._board];
+    const board=this.BOARDS.find(b=>b.id===this._board) || this.BOARDS[0];   /* v0.37.11：按 id 查，修复卢布/GP 错位 */
     list.innerHTML='<div style="padding:22px 0;text-align:center;color:#6f8496;">加载中…</div>';
     foot.innerHTML="";
 
@@ -180,7 +180,7 @@ const ToyRank = {
     b.id="toy-rank-btn";
     b.textContent="🏆 排行榜";
     b.style.cssText=[
-      "position:fixed","top:10px","right:12px","z-index:9990",
+      "position:fixed","top:calc(env(safe-area-inset-top,0px) + 62px)","right:12px","z-index:9990",
       "padding:6px 12px","border-radius:999px","cursor:pointer",
       "background:rgba(14,21,28,.86)","color:#ffd23f",
       "border:1px solid #ffd23f55","font-size:12px","font-weight:600",

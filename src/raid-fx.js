@@ -39,9 +39,16 @@ Object.assign(Raid, {
   /* 双通道：2D 走世界浮动文字，3D 走屏幕提示条（_toast 内部自己判断维度） */
   _pick(x,y,text,color){ this._float(x,y,text,color); this._toast(text,color); },
 
-  _feed(a,v,gun,mine,type){
-    this.killfeed.unshift({a,v,gun,mine:!!mine,type:type||"kill",t:6});
-    if(this.killfeed.length>6) this.killfeed.pop();
+  /* v0.46.3：击杀提示只播一定范围内的事件（1200px，与 AI 枪声传播半径同级）；
+     系统 / 撤离 / 警告类不受距离限制。同时条目上限 6→4，避免刷屏。 */
+  FEED_RANGE:1200,
+  _feed(a,v,gun,mine,type,pos){
+    const tp=type||"kill";
+    if(tp==="kill" && pos && typeof pos.x==="number" && this.player){
+      if(M.dist(pos.x,pos.y,this.player.x,this.player.y) > this.FEED_RANGE) return;
+    }
+    this.killfeed.unshift({a,v,gun,mine:!!mine,type:tp,t:6});
+    if(this.killfeed.length>4) this.killfeed.pop();
   },
 
   _screenToWorld(sx,sy,game){

@@ -172,7 +172,7 @@ const ToyAccount = {
     b.id="toy-account-btn";
     b.textContent="👤 账号 / 云存档";
     b.style.cssText=[
-      "position:fixed","top:44px","right:12px","z-index:9990",
+      "position:fixed","top:calc(env(safe-area-inset-top,0px) + 108px)","right:12px","z-index:9990",
       "padding:6px 12px","border-radius:999px","cursor:pointer",
       "background:rgba(14,21,28,.86)","color:#8fd0ff",
       "border:1px solid #8fd0ff55","font-size:12px","font-weight:600",
