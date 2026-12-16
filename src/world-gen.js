@@ -339,12 +339,12 @@ const WorldGen = {
     let bN = 0;
     /* v0.46.1：建筑按风格给不同墙高 / 厚度 / 门数 / 室内结构，消除「一排一样高的盒子」 */
     const BLD = {
-      warehouse:{ label:"仓储区", h:[118,168], t:[20,28], doors:2, decor:"courtyard" },
-      tower:     { label:"瞭望塔", h:[235,310], t:[26,38], doors:1, decor:"walkway" },
-      bunker:    { label:"掩体堡", h:[142,190], t:[26,38], doors:1, decor:"cell" },
-      shed:      { label:"临时棚", h:[86,122],  t:[16,22], doors:1, decor:"rubble" },
+      warehouse:{ label:"仓储区", h:[118,168], t:[20,28], doors:3, decor:"courtyard" },
+      tower:     { label:"瞭望塔", h:[235,310], t:[26,38], doors:2, decor:"walkway" },
+      bunker:    { label:"掩体堡", h:[142,190], t:[26,38], doors:2, decor:"cell" },
+      shed:      { label:"临时棚", h:[86,122],  t:[16,22], doors:2, decor:"rubble" },
       ruin:      { label:"废墟",   h:[98,176],  t:[18,30], doors:2, decor:"rubble" },
-      hall:      { label:"大厅",   h:[178,245], t:[22,32], doors:2, decor:"walkway" },
+      hall:      { label:"大厅",   h:[178,245], t:[22,32], doors:3, decor:"walkway" },
     };
     const addWall = (x, y, w, h, hgt, style) => {
       if(w < 2 || h < 2) return;
@@ -372,7 +372,12 @@ const WorldGen = {
         name:def.label + "·" + (i + 1), style, hgt, _shape:style });
       const doorSide = ({ north:"south", south:"north", east:"west", west:"east" })[dir] || "south";
       const opposite = ({ north:"south", south:"north", east:"west", west:"east" })[doorSide];
-      const doors = def.doors === 2 ? [doorSide, opposite] : [doorSide];
+      /* v0.46.3：每栋建筑至少 2 个门（入口 + 对侧）；warehouse / hall 给第 3 个侧门，
+         侧门朝向按房间 id 派生，保证同一种子结果稳定。 */
+      const lateral = (["north","south"].indexOf(doorSide) >= 0)
+        ? ((Number(String(rid).replace(/\D/g,"")) || i) % 2 ? "east" : "west")
+        : ((Number(String(rid).replace(/\D/g,"")) || i) % 2 ? "south" : "north");
+      const doors = def.doors >= 3 ? [doorSide, opposite, lateral] : [doorSide, opposite];
       const side = (x0, y0, len, horiz, door) => {
         if(!door){ horiz ? addWall(x0, y0, len, th, hgt, style) : addWall(x0, y0, th, len, hgt, style); return; }
         const c = (horiz ? x0 : y0) + len / 2, g0 = c - gap / 2, g1 = c + gap / 2;

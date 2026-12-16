@@ -4743,6 +4743,19 @@ const __n71=JSON.parse(G(`JSON.stringify((()=>{
 check('新战区敌人名字随种子随机（不再固定 ·1/·2 编号）',
   (__n71.n>=10 && __n71.diff && __n71.random)?1:0, 1, 0.001);
 
+console.log('');
+console.log('=== 72. v0.46.3（建筑≥2门 / 击杀提示范围与条数）===');
+const __wg72=fs.readFileSync(path.join(SRC,'world-gen.js'),'utf8');
+const __fx72=fs.readFileSync(path.join(SRC,'raid-fx.js'),'utf8');
+const __c372=fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+check('六种建筑风格全部 ≥2 门（warehouse/hall 3 门，无 doors:1）',
+  !/doors:1/.test(__wg72) && /doors:2/.test(__wg72) && /doors:3/.test(__wg72)
+  && /def\.doors >= 3 \? \[doorSide, opposite, lateral\] : \[doorSide, opposite\]/.test(__wg72)?1:0, 1, 0.001);
+check('击杀提示按 1200px 距离过滤且上限 4 条（系统/撤离类不受限）',
+  /FEED_RANGE:1200/.test(__fx72) && /this\.killfeed\.length>4\)/.test(__fx72)
+  && /tp==="kill" && pos/.test(__fx72)
+  && /"kill", victim\)/.test(__c372) && /"kill", this\.player\)/.test(__c372)?1:0, 1, 0.001);
+
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
  * 某段实现或文案是否仍在的「源码护栏」（对重命名、重构脆弱）。把两者的数量分开

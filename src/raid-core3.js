@@ -594,7 +594,7 @@ Object.assign(Raid, {
         this._float(victim.x, victim.y-72, "◈ 首杀，GP 币 +1", "#ffd23f");
         this._feed("黑市", "首杀确认，GP 币 +1（撤离才落袋）", "奖励", false, "info");
       }
-      this._feed(killer.netKiller?(killer.name||"队友"):"你", victim.name, killer.gun?gunNameOf(killer.gun):"徒手", !killer.netKiller, "kill");
+      this._feed(killer.netKiller?(killer.name||"队友"):"你", victim.name, killer.gun?gunNameOf(killer.gun):"徒手", !killer.netKiller, "kill", victim);
       const drops=this._dropFromBot(victim);
       // 联机：队友击杀的 AI，把尸体同步给所有人（否则队友看不到战利品）
       if(killer.netKiller && this.online && typeof Net!=="undefined" && Net.isHost && drops && drops.length){
@@ -605,10 +605,10 @@ Object.assign(Raid, {
       }
       if(!killer.netKiller) SFX.hit();
     } else if(killer){
-      this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"徒手", false, "kill");
+      this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"徒手", false, "kill", victim);
       this._dropBotAndBroadcast(victim, true);
     } else {
-      this._feed("未知", victim.name, "交火", false, "kill");
+      this._feed("未知", victim.name, "交火", false, "kill", victim);
     }
   },
 
@@ -1312,7 +1312,7 @@ Object.assign(Raid, {
     this.spectate=!!this.online;
     this.player.alive=false;
     this._hideTouchLayer();
-    if(killer && killer.name) this._feed(killer.name, "你", gun?gunNameOf(gun):"交火", false, "kill");
+    if(killer && killer.name) this._feed(killer.name, "你", gun?gunNameOf(gun):"交火", false, "kill", this.player);
     // 阵亡：携带装备与战利品全部丢失（仓库在开局已扣除）
     // 塔科夫式保险：投保的装备有 65% 概率"无人捡走"被退回
     let recovered=[];
@@ -1371,7 +1371,7 @@ Object.assign(Raid, {
       const others=alive.filter(o=>o!==victim);
       const killer=RNG.pick(others);
       victim.alive=false;
-      this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"交火", false, "kill");
+      this._feed(killer.name, victim.name, killer.gun?gunNameOf(killer.gun):"交火", false, "kill", victim);
       this._dropBotAndBroadcast(victim, true);   // 远处尸体同样留下背包 —— 且必须广播
     }
   },
