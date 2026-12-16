@@ -4724,6 +4724,25 @@ check('提示词要求建筑风格枚举与高度差异',
   /warehouse\/tower\/bunker\/shed\/ruin\/hall/.test(__wpromptSrc)
   && /不同风格尺寸与高度必须明显不同/.test(__wpromptSrc)?1:0, 1, 0.001);
 
+const __n71=JSON.parse(G(`JSON.stringify((()=>{
+  const snap=RNG.snapshot();
+  const run=(seed)=>{
+    RNG.setSeed(seed);
+    const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+      extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[], player:{x:6500,y:4800,alive:true}, online:false, active:true,
+      _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+    WorldGen.init(fake);
+    WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'names'+seed,direction:'north',seq:1}),
+      {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+    return fake.ops.filter(o=>String(o.id).indexOf('gen')===0).slice(0,24).map(o=>o.name);
+  };
+  try{ const a=run(111), b=run(222);
+    return { n:a.length, diff:a.join('|')!==b.join('|'), random:a.some(x=>!/·\\d+$/.test(x)) };
+  } finally { RNG.restoreSnap(snap); }
+})())`));
+check('新战区敌人名字随种子随机（不再固定 ·1/·2 编号）',
+  (__n71.n>=10 && __n71.diff && __n71.random)?1:0, 1, 0.001);
+
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
  * 某段实现或文案是否仍在的「源码护栏」（对重命名、重构脆弱）。把两者的数量分开

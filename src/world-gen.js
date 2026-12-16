@@ -477,7 +477,10 @@ const WorldGen = {
     const canSpawn = (!R.online) || (typeof Net !== "undefined" && Net.isHost);
     if(canSpawn && typeof RaidOperator === "function"){
       const colors = ["#e06a4a","#e0b84a","#b06ae0","#4ae0a0","#e04a8a","#7a9be0","#d0d04a","#4ac0d0","#d06a6a"];
-      const names = ["流浪者","拾荒客","哨兵","工头","夜行者","旧军","护林员","信号员"];
+      const names = ["流浪者","拾荒客","哨兵","工头","夜行者","旧军","护林员","信号员",
+        "断指","铁钉","灰鸦","独眼","老烟枪","铁皮","瘦狼","疤脸","油鬼","冷枪","mailman","夜班",
+        "锈斧","沙狐","空包","老钳","碎镜","黑闸","灰隼","半瓶"];
+      const tags = ["α","β","γ","δ","-07","-12","-19","·北","·南","·旧线","·新线","·外围"];
       for(let i=0; i<src.enemies.length; i++){
         const e = src.enemies[i];
         const cls = e[2] === "scav" ? "scav" : "pmc";
@@ -520,7 +523,7 @@ const WorldGen = {
         const hlDef = helmetTier ? RAID_HELMETS[helmetTier] : null;
         const op = new RaidOperator({
           id:"gen" + W.expansions + "_e" + i, cls, arch: arch || null,
-          name:(boss ? "★ 首领·" : (elite ? "★ " : "")) + RNG.pick(names) + "·" + (i + 1),
+          name:(boss ? "★ 首领·" : (elite ? "★ " : "")) + RNG.pick(names) + RNG.pick(tags),
           bounty:boss,
           x, y, angle:RNG.fr(0, 6.2832), r, speed, hp,
           color: colors[(i + W.expansions) % colors.length],

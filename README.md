@@ -1,16 +1,17 @@
 # 边境行动 · BORDER OPS
 
 > ## 📌 默认只改 main；改 B 站 Toy 版需要明确点名（2026-11-10 起）
-> `toy` 分支 = B 站 Toy 版（商标合规改名 + 云存档 + **排行榜**），当前 0.37.1。
+> `toy` 分支 = B 站 Toy 版（商标合规改名 + 云存档 + **排行榜**），当前 0.37.10。
 > **所有日常改动只走 `main`**；只有明确说「改 Toy / 改 B 站版」时才动 `toy`。
 > 两条线**不要互相 merge**（toy 的合规改名会被 main 的原版命名覆盖）。
 > 细节见 **[AGENTS.md](AGENTS.md)**。
 
-**俯视 / 第一人称双视角**的**拟真撤离射击**网页游戏（中文界面）。主玩法为**塔科夫模式 · 撤离突袭**：配装大厅 → 进入 13000×9600 大地图「海关流域」→ 搜刮 / 交战 / 商店交易 → 活着撤离才入库，阵亡或超时装备与战利品全丢。
+**俯视 / 第一人称双视角**的**拟真撤离射击**网页游戏（中文界面）。主玩法为**塔科夫模式 · 撤离突袭**：配装大厅 → 进入 13000×9600 手绘主图「海关流域」+ 无限战区扩展 → 搜刮 / 交战 / 商店交易 → 活着撤离才入库，阵亡或超时装备与战利品全丢。
 
 > 📖 **新手上路看 [WIKI.md](WIKI.md)** —— 玩法、操作、双视角、地图、词缀、弹药、医疗、经济、联机、FAQ 全在里面。
 > 📝 逐版改动看 [CHANGELOG.md](CHANGELOG.md)。
 
+> v0.46 起：新战区按探索方向无限扩展，内含撤离点、Boss、商店和可交互设施；3D 障碍改为固定朝向的静态立体盒体，持枪视角改为朝前的顶面枪模。
 > v0.19.0 起支持**局内 2D / 3D 视角切换**（`ESC` → 设置，或直接按 `V`）：3D 是第一人称软件渲染视图（地面做真透视投影、墙体按方块面光栅化），与 2D 共用同一份地图数据、同一套光照色温、同一套拾取 / AI / 伤害 / 撤离逻辑，切换不丢战局进度。
 > 同一版还修好了「医疗品只能用绷带和医疗包」的 bug（现在五种医疗品全部可用、HUD 只显示你实际拥有的），重做了经济四档价格（局内商店 0.8× ±0.1 / 回收超市 1.2× ±0.4 / 背包直售 0.5× / 军火超市 2.0× ±0.5），并把枪械与配件的词缀数量改成**大多 1 条、少数 2 条以上**。
 
@@ -22,16 +23,16 @@
 
 已收录：[deepdemos.top（AI 全民制作人）](https://deepdemos.top/demo/border-ops-73e23136)。封面截图见 `assets/`（`cover.jpg` 俯视实景 / `cover-3d.jpg` 第一人称 / `shot-title.jpg` 标题页）。
 
-## 两个发布线（v0.36.2 起分开）
+## 两个发布线（v0.36.2 起分开，v0.46 玩法同步）
 
 同一个仓库同时维护两条发布线，**代码内容不同，不要互相 merge**：
 
 | 分支 | 用途 | 当前版本 | 差异 |
 |---|---|---|---|
-| `main` | GitHub Pages 公开版：`https://hex1um.github.io/borderops/` | **0.36.2** →（继续演进） | 本分支就是完整原版，含真实兵工厂与枪械型号命名 |
-| `toy` | B 站 Toy 投稿版——**⛔ 已冻结，不再更新** | 0.37.0（终版） | 12 家兵工厂 / 84 个枪型号改为原创命名、`塔科夫` 等他人游戏名替换、`src/toy-sdk.js` 接入 B 站云存档与云房间 |
+| `main` | GitHub Pages 公开版：`https://hex1um.github.io/borderops/` | **0.46.2** | 完整原版：无限战区、3D 静态立体障碍、顶面枪模、真实兵工厂与枪械型号命名 |
+| `toy` | B 站 Toy 投稿版（与 main 玩法同步） | **0.37.10** | 合规原创命名 / 无外部服务调用（平台无 `external_service_access`）、B 站云存档与排行榜；玩法与 main 对齐 |
 
-`toy` 冻结的原因：Toy 每次更新文件都要重新审核并重新发布，成本高于收益。**新改动一律只进 `main`**，按 main 自己的版本序列走（跨过 0.37 时直接用 0.38.0）。
+`toy` 每次更新都要重新审核并重新发布；它与 main 玩法同步，但保留合规命名和本地生成（不调用云后端或 Pollinations）。日常改动先走 main，明确要求 Toy 时再同步。
 
 只有用户**明确要求更新 B 站版**时才切到 `toy`：
 
@@ -64,7 +65,7 @@ git checkout main
 - **精英随机词条**：POI 精英必带 1~2 条（迅猛 +30% 移速 / 顽强 +40% 生命 / 硬化 -28% 受伤 / 神射 -60% 抖动 / 召唤者 半血叫增援），名字带 `[迅猛]` 标签 —— 后期难度靠组合而不是纯数值膨胀
 - **战地契约**：局外每天 3 条，**6 种任务**（猎杀指挥官 / 清剿精锐 / 清扫 Scav / 带出 N 件 / 单局带出 ₽N / 存活 N 分后撤离），接一条 24h 有效；**奖励分 1~6 档并按任务难度封顶**——清扫 / 搜刮最高 3 档（中阶材料、普通配件、₽8k~14k），清剿 / 运货 / 死守最高 5 档（高阶枪、具名配件），**只有猎杀指挥官能到 6 档**（具名枪 / GP 币 ◈2~4）；奖励在接单前就写明具体物品；**完成即刻刷新下一批，且越做越难**
 - **阵亡装备限时赎回**：投保后阵亡、且没被「无人捡走」退回的那部分，24 小时内可按估值 300% 赎回（超时自动过期）——死亡惩罚从纯挫败变成一次决策
-- **死亡回放**：结算页写明「被 狙击手「Slick」在 55m 外击杀（RSASS），期间受击 2 次、累计 -100」
+- **死亡回放**：结算页写明「被狙击手「Slick」在真实米数外击杀（按 30px≈1m 换算），期间受击 2 次、累计 -100」
 - **Scav 低阶配装**：Scav 只拿 PM / MP-133 / TOZ-106 / PP-91 Kedr 等塔科夫拾荒者武器，枪械等级封顶 8、品质封顶蓝品、弹药只出 PS/T/RIP；不会跟随玩家装备膨胀，也不会在局内拾取高阶枪甲
 - **词缀枪械**：厂商 × 枪型 × 弹种 × 前后缀 × 改装模块多轴组合生成；**双方词缀池合并共 91 前缀 / 64 后缀**，
   全部为可解释的军工工艺术语（冷锻枪管、浮置枪管、精磨扳机、曳光弹适配、竞赛级装药……），含正负对冲取舍
@@ -85,8 +86,8 @@ git checkout main
 
 ```sh
 npm start          # 等价于 node server.js，默认 3000 端口
-npm run verify     # 无浏览器逻辑回归（71 组 / 1343 条断言：减伤 / 弹种 / 护盾 / 经济 / 联机净化 / 存档迁移 / 文案护栏 / POI 主题装饰）
-npm run bump -- 0.36.4  # 一条命令升版（package.json / CFG.version / index.html ?v= / WIKI），
+npm run verify     # 无浏览器逻辑回归（72 组 / 1344 条断言：减伤 / 弹种 / 护盾 / 经济 / 联机净化 / 存档迁移 / 文案护栏 / POI 主题装饰）
+npm run bump -- 0.46.2  # 一条命令升版（package.json / CFG.version / index.html ?v= / WIKI），
                    # 改完自动跑 check 自证；不用再手工同步三处
 npm run check      # 校验版本号三处同步 + 脚本缓存串 + README 目录表（无需安装依赖）
 # 真实浏览器冒烟（需系统 Edge + Python playwright，先起服务）：
@@ -118,13 +119,13 @@ Toy 是纯静态托管，不需要 `server.js`；联机会自动退到 WebRTC P2
 ## 技术约束（给后续维护者）
 
 1. **零构建**：原生 HTML/CSS/JS，不用 ES modules，不用打包器 / 框架；`server.js` 与 `check_version.js` 仅用 Node 原生模块。唯一第三方浏览器库是 `vendor/peerjs.min.js`（MIT，仅 P2P 联机时按需加载，许可原文见 `vendor/peerjs.LICENSE`）；项目自身许可见 `LICENSE`（MIT，版权归属待与合作者确认）。
-2. **脚本顺序敏感**：所有 `src/*.js` 为经典脚本、共享全局作用域，靠 `index.html` 的 `<script>` 顺序加载（v0.31.3 共 32 个）：
+2. **脚本顺序敏感**：所有 `src/*.js` 为经典脚本、共享全局作用域，靠 `index.html` 的 `<script>` 顺序加载（当前 42 个）：
    `sanitize → config → util → store → weapons → items → shields → skills → player → enemies → combat → lazy-legacy → shop → input → render → ui → viewmode → fpview → raid-data → raid-legends → raid-geometry → raid-core → raid-core2 → raid-core3 → raid-render → raid-ui → raid-ui2 → net → net-p2p → auction → save → main`
    其中 `raid-core2` / `raid-core3` 用 `Object.assign(Raid, {` 续接主控对象，**顺序不可调换**；`lazy-legacy.js` 在 `CFG.onlyRaid=true` 时不请求 `world` / `endless` / `dust2` / `br` 四个旧模式脚本。
 3. **版本三处同步**：`package.json` 的 `version`、`src/config.js` 的 `CFG.version`、`index.html` 全部 `?v=` 缓存串。改代码后必须升版并同步，用 `npm run check` 校验。
 4. **兼容旧存档**：v0.15.0 保留了全部内部键名（`element` / `mayhem` / `elemPct` / `core` 等）与 localStorage 存档结构，仅改变语义与显示；`ELEMENTS` 是 `AMMO_TYPES` 的兼容别名。新代码请优先使用 `AMMO_TYPES`。
 5. 改动沿用现有风格：紧凑单行、中文注释带 `vX.Y.Z` 前缀。
-6. **门禁与工具**：`npm run check`（代码三处版本 + 文档版本引用 + 脚本缓存串 + 懒加载清单）、`npm run lint`（ESLint 静态检查，可选本地工具）、`npm run verify`（无浏览器逻辑回归，含旧档迁移 / 净化 / EV / 文案护栏）、`npm run bench:fps`（可选，需本机 Chrome，输出 `fps-baseline.json`）。`.github/workflows/ci.yml` 自 v0.23.2 起已在 GitHub 网页创建并启用，每次 push 自动跑 check / verify / 全量语法检查。`npm run lint` 与 `npm run test:e2e` 的 CI job 已写好但**没能推送**：本机 OAuth 凭据缺 `workflow` scope，GitHub 拒绝 `.github/workflows/*` 变更；文件在 `dist/pending-workflows/`，重新授权或网页端粘贴即可启用（见 CHANGELOG v0.36.4）。
+6. **门禁与工具**：`npm run check`（代码三处版本 + 文档版本引用 + 脚本缓存串 + 懒加载清单）、`npm run lint`（ESLint 静态检查，可选本地工具）、`npm run verify`（无浏览器逻辑回归，含旧档迁移 / 净化 / EV / 文案护栏）、`npm run bench:fps`（可选，需本机 Chrome，输出 `fps-baseline.json`）。`.github/workflows/ci.yml` 自 v0.23.2 起已在 GitHub 网页创建并启用，每次 push 自动跑 check / verify / 全量语法检查。`npm run lint` 与 `npm run test:e2e` 的 CI job 已写好但**没能推送**：本机 OAuth 凭据缺 `workflow` scope，GitHub 拒绝 `.github/workflows/*` 变更；文件在 `dist/pending-workflows/`，重新授权或网页端粘贴即可启用（见 CHANGELOG 各版本记录）。
 7. **测试的两类断言**：`verify.cjs` 里既有在 vm 中真实调用结算 / 生成逻辑的**行为断言**，也有检查实现或文案是否仍在的**源码护栏断言**（对重命名、重构脆弱）。运行结束时 `npm run verify` 会打印两类占比，别把总条数当成等价的行为覆盖率。
 
 ## 目录结构
@@ -150,7 +151,7 @@ Toy 是纯静态托管，不需要 `server.js`；联机会自动退到 WebRTC P2
 | `fixtures/legacy-saves.json` | 旧存档迁移回归固定样本（verify 组 32 读取） |
 | `check_version.js` | 版本一致性与缓存串校验（`npm run check`） |
 | `src/*.js` 其余 | 通用引擎层与附属模式 |
-| `verify.cjs` | vm 沙箱逻辑回归（`npm run verify`，1343 项断言） |
+| `verify.cjs` | vm 沙箱逻辑回归（`npm run verify`，1344 项断言） |
 | `tools/bump_version.cjs` | 一条命令升版并把四处版本号同步（`npm run bump -- x.y.z`） |
 | `tools/e2e.cjs` | 浏览器冒烟运行器：随机端口起 server.js、等 `/api/ping`、跑完收尸（`npm run test:e2e`，找不到 Edge 时用自带 chromium） |
 | `playwright_smoke.py` / `probe_mechanics.py` | 真实浏览器冒烟（42 项断言）与只读机制体检 |

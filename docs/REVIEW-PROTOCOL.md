@@ -274,3 +274,17 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 
 #### # Verdict（终审）
 - 通过。
+
+### v0.46.2 — 2026-12-16　新战区敌人名字随机化 + README 更新
+
+#### # Static（静态）
+- 检查面：world-gen 敌人命名、verify 名字随机断言、README 版本/特性描述。
+- 就地修复：随机代号池 + 标签；README 更新当前版本、新战区特性、米数换算、脚本数。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：verify 1344 passed / 0 failed；RNG 不同种子下生成的敌人名字列表不同。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。
