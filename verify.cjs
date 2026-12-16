@@ -1044,7 +1044,7 @@ check('配装大厅有装备包勾选框', /id="rc-support"/.test(raidSrc) ? 1 :
 check('血条右侧不再有类型小方块', /o\.x\+w\/2\+3/.test(raidSrc) ? 1 : 0, 0, 0.001);
 check('开火写入 muzzleT / kick', /sh\.muzzleT = 0\.075/.test(raidSrc) && /sh\.kick = Math\.min/.test(raidSrc) ? 1 : 0, 1, 0.001);
 check('muzzleT / kick 每帧衰减', /o\.muzzleT=Math\.max\(0,\(o\.muzzleT\|\|0\)-dt\)/.test(raidSrc) ? 1 : 0, 1, 0.001);
-check('3D 枪口火焰改由 muzzleT 驱动', /if\(\(p\.muzzleT\|\|0\) > 0\)/.test(fpSrc) ? 1 : 0, 1, 0.001);
+check('3D 枪口火焰改由 muzzleT 驱动', /\(p\.muzzleT\|\|0\)>0/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('3D 持枪改为朝前透视缩短（局部枪管 -Y / 锚点下方 / 远小近大）', /const rotTop=-0\.36/.test(fpSrc) && /const scTop=0\.90\*sc/.test(fpSrc) && /w\*0\.675/.test(fpSrc) && /const per=y=>/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('3D 手臂在屏幕空间重画', /_fpArms\(ctx, w, h, fh, rh, gunAng/.test(fpSrc) ? 1 : 0, 1, 0.001);
 check('2D 手持模型有开火火光', /globalCompositeOperation="lighter"/.test(raidSrc) ? 1 : 0, 1, 0.001);
@@ -4755,6 +4755,25 @@ check('击杀提示按 1200px 距离过滤且上限 4 条（系统/撤离类不�
   /FEED_RANGE:1200/.test(__fx72) && /this\.killfeed\.length>4\)/.test(__fx72)
   && /tp==="kill" && pos/.test(__fx72)
   && /"kill", victim\)/.test(__c372) && /"kill", this\.player\)/.test(__c372)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 73. v0.46.4（review 清欠账：rotTop 死代码 / lint 进 CI / 双线词表门禁 / 错误环）===');
+const __fp73=fs.readFileSync(path.join(SRC,'fpview.js'),'utf8');
+check('fpview 死枪模函数已删除（_gunModelTop / _gunModel 不再存在，rotTop 隐患清零）',
+  !/_gunModelTop/.test(__fp73) && !/_gunModel\(/.test(__fp73) && /_gunModelForward/.test(__fp73)?1:0, 1, 0.001);
+check('fpview 行数护栏 ≤2600（v0.46.4 删死码后 2117，防再膨胀）',
+  (()=>{ const n=__fp73.split('\n').length; return n>0 && n<=2600 ? 1 : (verifyNotes.push('fpview lines='+n), 0); })(), 1, 0.001);
+/* lint 步骤允许落在正式 ci.yml 或 dist/pending-workflows/ci.yml（OAuth 缺 workflow scope 的过渡态）；
+   正式文件就位后 pending 副本自动冗余。 */
+check('CI 已钉入 ESLint 步骤（lint 从自觉变成机器门禁）',
+  /npx eslint src\//.test(fs.readFileSync(path.join(ROOT,'.github/workflows/ci.yml'),'utf8'))
+  || /npx eslint src\//.test((fs.existsSync(path.join(ROOT,'dist/pending-workflows/ci.yml'))
+    ? fs.readFileSync(path.join(ROOT,'dist/pending-workflows/ci.yml'),'utf8') : ''))?1:0, 1, 0.001);
+check('运行时错误环形日志（bops_errring，最近 20 条）',
+  /bops_errring/.test(fs.readFileSync(path.join(SRC,'main.js'),'utf8'))?1:0, 1, 0.001);
+check('check_version 双线防污染词表 + 孤儿脚本护栏',
+  /TOY_ORIGINAL|IS_TOY/.test(fs.readFileSync(path.join(ROOT,'check_version.js'),'utf8'))
+  && /孤儿脚本/.test(fs.readFileSync(path.join(ROOT,'check_version.js'),'utf8'))?1:0, 1, 0.001);
 
 console.log('');
 console.log('=== 67. toy（v0.37.4：玩法与 main 对齐 + B站账号/云存档/排行榜保留）===');

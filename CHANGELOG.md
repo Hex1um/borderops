@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.37.12 — 2026-12-16
+
+**同步 main v0.46.4 review 清欠账；双线词表门禁 toy 侧生效。**
+
+- fpview 删除死枪模函数 276 行（rotTop 隐患清零）；main.js 运行时错误环（经 Store）；
+  check_version 新增 toy 侧词表扫描（禁真实枪厂/游戏名）与孤儿脚本护栏；fps 基线沿用。
+- 门禁：check / verify / eslint / e2e 全过；打包 `dist/borderops-toy-v0.37.12.zip`。
+
+
 ## v0.37.11 — 2026-12-16
 
 **修复排行榜卢布/GP 错位与右上角按钮重叠；同步 main v0.46.3。**

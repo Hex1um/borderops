@@ -52,7 +52,7 @@ class Game {
     const diag=Math.hypot(w,h);
     this.zoom=M.clamp(diag/920, 1.0, 1.4);
     if(this.mode==="dust2") this.zoom=0.8;   // 沙二固定拉远镜头
-    if(this.mode==="raid") this.zoom=0.92;   // 撤离突袭模式略拉远，便于观察
+    if(this.mode==="raid") this.zoom=0.92;   // 撤离区模式略拉远，便于观察
     if(this.mode==="br")   this.zoom=0.82;   // 大逃杀略拉远，便于观察缩圈
   }
 
@@ -172,7 +172,7 @@ class Game {
     this._showDustHUD();
   }
 
-  /* ----------------------------- 撤离突袭模式（撤离突袭） ----------------------------- */
+  /* ----------------------------- 撤离区模式（撤离突袭） ----------------------------- */
   startRaid(opts){
     RNG.setSeed((Date.now()^(Math.random()*1e9))>>>0);
     this.enemies=[]; this.projectiles=[]; this.allies=[]; this.loot=[]; this.particles=[]; this.floats=[];
@@ -611,6 +611,23 @@ class Game {
 // 启动
 const game = new Game();
 window.game = game;
+
+/* v0.46.4：运行时错误环形日志（review §5.3）—— 静态门禁全绿也挡不住的玩家侧崩溃，
+   本地留最近 20 条（localStorage: bops_errring），供诊断/反馈时读取；不外发任何数据。 */
+window.addEventListener("error", e => {
+  try{
+    /* 经 Store 读写（项目铁律：只有 store.js 能直连 localStorage） */
+    const S=(typeof Store!=="undefined")?Store:null; if(!S) return;
+    const ring=JSON.parse(S.get("bops_errring","[]"))||[];
+    ring.push({ t: Date.now(), v: (typeof CFG!=="undefined" && CFG.version) || "",
+      msg: String(e.message||"").slice(0,300), src: String(e.filename||"").slice(-60), ln: e.lineno|0 });
+    S.set("bops_errring", JSON.stringify(ring.slice(-20)));
+  }catch(err){ /* 存储不可用时静默 */ }
+});
+window.__errRing = () => {
+  try{ return (typeof Store!=="undefined") ? (JSON.parse(Store.get("bops_errring","[]"))||[]) : []; }
+  catch(e){ return []; }
+};
 
 /* v0.37.0：B 站 Toy 环境下拉一次云存档（不阻塞启动，失败静默）。
    采纳成功且当前停在标题/配装页时重渲染一次，玩家能直接看到云端进度。 */
