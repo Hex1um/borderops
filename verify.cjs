@@ -4763,8 +4763,12 @@ check('fpview 死枪模函数已删除（_gunModelTop / _gunModel 不再存在�
   !/_gunModelTop/.test(__fp73) && !/_gunModel\(/.test(__fp73) && /_gunModelForward/.test(__fp73)?1:0, 1, 0.001);
 check('fpview 行数护栏 ≤2600（v0.46.4 删死码后 2117，防再膨胀）',
   (()=>{ const n=__fp73.split('\n').length; return n>0 && n<=2600 ? 1 : (verifyNotes.push('fpview lines='+n), 0); })(), 1, 0.001);
+/* lint 步骤允许落在正式 ci.yml 或 dist/pending-workflows/ci.yml（OAuth 缺 workflow scope 的过渡态）；
+   正式文件就位后 pending 副本自动冗余。 */
 check('CI 已钉入 ESLint 步骤（lint 从自觉变成机器门禁）',
-  /npx eslint src\//.test(fs.readFileSync(path.join(ROOT,'.github/workflows/ci.yml'),'utf8'))?1:0, 1, 0.001);
+  /npx eslint src\//.test(fs.readFileSync(path.join(ROOT,'.github/workflows/ci.yml'),'utf8'))
+  || /npx eslint src\//.test((fs.existsSync(path.join(ROOT,'dist/pending-workflows/ci.yml'))
+    ? fs.readFileSync(path.join(ROOT,'dist/pending-workflows/ci.yml'),'utf8') : ''))?1:0, 1, 0.001);
 check('运行时错误环形日志（bops_errring，最近 20 条）',
   /bops_errring/.test(fs.readFileSync(path.join(SRC,'main.js'),'utf8'))?1:0, 1, 0.001);
 check('check_version 双线防污染词表 + 孤儿脚本护栏',

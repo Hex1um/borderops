@@ -7,8 +7,10 @@
 - **P1 修复**：删除 fpview 死函数 `_gunModelTop` / `_gunModel`（约 276 行，内含作用域外
   `rotTop` 引用的接线即炸隐患）；eslint 实测归零（此前 CHANGELOG 的「eslint 0」宣称
   与实测不符，本次为真实 0）。
-- **P2 修复**：`.github/workflows/ci.yml` 钉入 ESLint 步骤（唯一需要 npm install 的步骤，
-  已注明破例原因）；AGENTS.md 三连门禁一节补「lint 由 CI 强制」。
+- **P2 修复**：`.github/workflows/ci.yml` 的 ESLint 步骤已就绪，但本机 OAuth 缺 `workflow` scope、
+  git push 与 contents API 均被 GitHub 拒绝（404/rejected），按仓库既有约定落在
+  `dist/pending-workflows/ci.yml`，verify 断言两处任一存在即通过；AGENTS.md 三连门禁一节
+  补「lint 由 CI 强制」。**待办：用带 workflow scope 的 PAT 或网页端上传一次 ci.yml。**
 - **P4 修复**：`check_version.js` 新增双发布线防污染词表——main 树禁 toy 合规原创命名、
   toy 树禁真实枪厂/游戏名；再加孤儿脚本护栏（src/*.js 必须有 index.html 或 lazy-legacy
   加载入口），双线隔离从纪律变成机器门禁。
