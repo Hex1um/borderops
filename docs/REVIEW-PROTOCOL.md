@@ -288,3 +288,22 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 
 #### # Verdict（终审）
 - 通过。
+
+### v0.46.4 — 2026-12-16　review 清欠账（第一波）
+
+#### # Static（静态）
+- 检查面：fpview 死函数删除、CI lint 步骤、check_version 双线词表 + 孤儿脚本护栏、
+  main.js 错误环、fps-baseline 入库、verify 第 73 组 5 条。
+- 就地修复：eslint 由实测 2 error 归零；fpview 2393→2117 行并加 ≤2600 护栏。
+- 发现但不修（需决策）：LICENSE 版权归属（待合作者确认）；存档码 semver（§5.6）；
+  lint/e2e workflow 因 OAuth 缺 workflow scope 的历史欠账（pending-workflows）。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：check 全过；verify 1351 passed / 0 failed；eslint 0 error；e2e 42/42；
+  fps_bench 产出基线（2D 25.6 / 3D 12.4 fps headless，机器相关）。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。第二波（Ping 标记 / 倒地救援 / 战报卡片 / 声纹 / 动态撤离条件）按路线图另行排期。
+

@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.46.4 — 2026-12-16
+
+**按全面评审报告清欠账（第一波）。**
+
+- **P1 修复**：删除 fpview 死函数 `_gunModelTop` / `_gunModel`（约 276 行，内含作用域外
+  `rotTop` 引用的接线即炸隐患）；eslint 实测归零（此前 CHANGELOG 的「eslint 0」宣称
+  与实测不符，本次为真实 0）。
+- **P2 修复**：`.github/workflows/ci.yml` 钉入 ESLint 步骤（唯一需要 npm install 的步骤，
+  已注明破例原因）；AGENTS.md 三连门禁一节补「lint 由 CI 强制」。
+- **P4 修复**：`check_version.js` 新增双发布线防污染词表——main 树禁 toy 合规原创命名、
+  toy 树禁真实枪厂/游戏名；再加孤儿脚本护栏（src/*.js 必须有 index.html 或 lazy-legacy
+  加载入口），双线隔离从纪律变成机器门禁。
+- **P5 部分修复**：`fps-baseline.json` 入库（headless 采样基线，机器相关仅作相对比较）。
+- **§5.3 落地**：`main.js` 运行时错误环形日志（`bops_errring`，经 Store 读写，最近 20 条，
+  不外发），`window.__errRing()` 供诊断读取。
+- **P8 部分修复**：fpview 从 2393 行减到 2117 行，并加 ≤2600 行护栏。
+- 门禁：check 全过（含新词表/孤儿脚本项）｜ verify **1351 passed**（第 73 组）｜
+  `eslint` **0 error** ｜ e2e 42/42。
+
+
 ## v0.46.3 — 2026-12-16
 
 **建筑至少 2 门；击杀提示限范围与条数。**

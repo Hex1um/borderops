@@ -65,7 +65,7 @@ git pull --ff-only
 #    升版用一条命令，别手工同步四处（会漏）
 npm run bump -- 0.36.4        # package.json / CFG.version / index.html ?v= / WIKI，自动跑 check 自证
 
-# 3. 三连门禁 —— 三项都必须过，缺一不算完成
+# 3. 三连门禁 —— 三项都必须过，缺一不算完成。lint 自 v0.46.4 起由 CI 强制执行，本地 eslint 不绿不得宣称完成
 npm run check                 # 版本一致性 + 脚本清单 + README 目录表
 npm run verify                # 1100+ 条逻辑回归
 npm run lint                  # ESLint，0 error 才算过

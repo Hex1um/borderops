@@ -132,5 +132,44 @@ else ok("LICENSE 存在");
   else if (claim) ok(`README 分片数与实际一致（${real} 片）`);
 }
 
+/* 13) 死文件护栏 + 双发布线防污染词表（v0.46.4，review P3/P4/§5.5）
+ *  a) src/*.js 每个文件要么被 index.html 静态加载、要么在 lazy-legacy.js 懒加载清单里；
+ *  b) main 树不得出现 toy 合规原创命名（防止把 toy 侧内容 merge 回 main）；
+ *     toy 树不得出现真实枪厂/游戏名（防合规事故）。双线隔离从纪律变成机器门禁。 */
+{
+  const idx = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const lazy = fs.readFileSync(path.join(ROOT, "src", "lazy-legacy.js"), "utf8");
+  const srcs = fs.readdirSync(path.join(ROOT, "src")).filter(f => f.endsWith(".js"));
+  const stem = f => f.replace(/\.js$/, "");
+  const orphans = srcs.filter(f =>
+    !idx.includes(`src/${f}`) && !lazy.includes(stem(f)) && !lazy.includes(f));
+  if (orphans.length) fail(`src/ 下有脚本既未被 index.html 加载、也不在懒加载清单：${orphans.join("、")}`);
+  else ok(`src/*.js ${srcs.length} 个文件全部有加载入口（无孤儿脚本）`);
+
+  const IS_TOY = fs.existsSync(path.join(ROOT, "src", "toy-rank.js"));
+  const scan = [["index.html", idx], ["styles.css", fs.readFileSync(path.join(ROOT, "styles.css"), "utf8")]];
+  for (const f of srcs) {
+    scan.push([`src/${f}`, fs.readFileSync(path.join(ROOT, "src", f), "utf8")]);
+  }
+  const hit = (names) => {
+    const out = [];
+    for (const [f, t] of scan) for (const n of names) if (t.includes(n)) out.push(`${f}#${n}`);
+    return out;
+  };
+  if (IS_TOY) {
+    const TOY_BAN = ["塔科夫","TARKOV","Tarkov","卡拉什尼科夫","赫克勒-科赫","莱茵金属","西格绍尔",
+      "北方工业","斯泰尔","以色列武器","图拉兵工厂","Altyn","Vulkan","AK-74","M4A1","HK 416","Saiga","KS-23","MP-133","MP5"];
+    const bad = hit(TOY_BAN);
+    if (bad.length) fail(`toy 树出现真实枪厂/游戏名（合规红线）：${bad.slice(0, 8).join("、")}`);
+    else ok("toy 树合规词表扫描通过（无真实枪厂/游戏名）");
+  } else {
+    const TOY_ORIGINAL = ["河谷机械","黑鸦精密","铁流重工","模块工业","长城联合","疾风制造","短刃工业","铁砧兵工厂",
+      "P-11","G-106","G-870","S-91"];
+    const bad = hit(TOY_ORIGINAL);
+    if (bad.length) fail(`main 树出现 toy 合规原创命名（疑似误 merge toy 内容）：${bad.slice(0, 8).join("、")}`);
+    else ok("main 树词表扫描通过（无 toy 合规命名混入）");
+  }
+}
+
 if (failed) { console.error("\n检查未通过。请同步 package.json / CFG.version / index.html 的 ?v= 与文档版本引用。"); process.exit(1); }
 console.log("\n全部通过。");

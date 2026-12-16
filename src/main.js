@@ -611,3 +611,20 @@ class Game {
 // 启动
 const game = new Game();
 window.game = game;
+
+/* v0.46.4：运行时错误环形日志（review §5.3）—— 静态门禁全绿也挡不住的玩家侧崩溃，
+   本地留最近 20 条（localStorage: bops_errring），供诊断/反馈时读取；不外发任何数据。 */
+window.addEventListener("error", e => {
+  try{
+    /* 经 Store 读写（项目铁律：只有 store.js 能直连 localStorage） */
+    const S=(typeof Store!=="undefined")?Store:null; if(!S) return;
+    const ring=JSON.parse(S.get("bops_errring","[]"))||[];
+    ring.push({ t: Date.now(), v: (typeof CFG!=="undefined" && CFG.version) || "",
+      msg: String(e.message||"").slice(0,300), src: String(e.filename||"").slice(-60), ln: e.lineno|0 });
+    S.set("bops_errring", JSON.stringify(ring.slice(-20)));
+  }catch(err){ /* 存储不可用时静默 */ }
+});
+window.__errRing = () => {
+  try{ return (typeof Store!=="undefined") ? (JSON.parse(Store.get("bops_errring","[]"))||[]) : []; }
+  catch(e){ return []; }
+};
