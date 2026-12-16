@@ -291,7 +291,7 @@ const WorldGen = {
         const fx = (tx + ty) % 2 === 1, fy = ty % 2 === 1;
         const pt = (a)=>[tn(a[0],tx,tilesX,fx), tn(a[1],ty,tilesY,fy)].concat(a.slice(2));
         tiled.landmarks.push(...pack.landmarks.map(pt));
-        tiled.buildings.push(...pack.buildings.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),ts(a[2],tilesX),ts(a[3],tilesY)]));
+        tiled.buildings.push(...pack.buildings.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),ts(a[2],tilesX),ts(a[3],tilesY),a[4]]));
         tiled.roads.push(...pack.roads.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),ts(a[2],tilesX),ts(a[3],tilesY)]));
         tiled.props.push(...pack.props.map(pt));
         tiled.containers.push(...pack.containers.map(pt));
@@ -337,10 +337,23 @@ const WorldGen = {
 
     /* ---- 建筑：四周围墙 + 一个门洞 + 室内地砖 + 一个保底箱子 ---- */
     let bN = 0;
-    const addWall = (x, y, w, h) => {
-      if(w < 2 || h < 2) return;
-      R.walls.push({ x, y, w, h, kind:"wall", gen:true });
+    /* v0.46.1：建筑按风格给不同墙高 / 厚度 / 门数 / 室内结构，消除「一排一样高的盒子」 */
+    const BLD = {
+      warehouse:{ label:"仓储区", h:[118,168], t:[20,28], doors:2, decor:"courtyard" },
+      tower:     { label:"瞭望塔", h:[235,310], t:[26,38], doors:1, decor:"walkway" },
+      bunker:    { label:"掩体堡", h:[142,190], t:[26,38], doors:1, decor:"cell" },
+      shed:      { label:"临时棚", h:[86,122],  t:[16,22], doors:1, decor:"rubble" },
+      ruin:      { label:"废墟",   h:[98,176],  t:[18,30], doors:2, decor:"rubble" },
+      hall:      { label:"大厅",   h:[178,245], t:[22,32], doors:2, decor:"walkway" },
     };
+    const addWall = (x, y, w, h, hgt, style) => {
+      if(w < 2 || h < 2) return;
+      const wl = { x, y, w, h, kind:"wall", gen:true, hgt, style };
+      if(style === "bunker") wl.cell = true;
+      if(style === "warehouse") wl.dam = true;
+      R.walls.push(wl);
+    };
+    R.roomDecor = R.roomDecor || [];
     for(let i=0; i<src.buildings.length; i++){
       const b = src.buildings[i];
       const bw = M.clamp((b[2] / 1000) * innerW, 130, innerW * 0.48);
@@ -349,25 +362,36 @@ const WorldGen = {
       const by = M.clamp(Y(b[1]), area.y + 40, area.y + area.h - bh - 40);
       if(nearPlayer(bx + bw / 2, by + bh / 2, 240)) continue;
       const rid = "gen" + W.expansions + "_" + i;
-      R.roomRects.push({ id:rid, x:bx, y:by, w:bw, h:bh, gen:true, name:"" });
-      const th = M.clamp(Math.min(bw, bh) * 0.07, 18, 32);
+      const style = (BLD[b[4]] ? b[4] : "shed");
+      const def = BLD[style];
+      const rv = ((typeof WorldPack !== "undefined" ? WorldPack.hashSeed(rid) : 12345) >>> 0) % 1000 / 1000;
+      const hgt = Math.round(def.h[0] + rv * (def.h[1] - def.h[0]));
+      const th = Math.round(M.clamp(Math.min(bw, bh) * (0.045 + def.t[0] / 1000), def.t[0], def.t[1]));
+      const gap = M.clamp(Math.min(bw, bh) * (style === "tower" ? 0.17 : 0.28), 68, 138);
+      R.roomRects.push({ id:rid, x:bx, y:by, w:bw, h:bh, gen:true,
+        name:def.label + "·" + (i + 1), style, hgt, _shape:style });
       const doorSide = ({ north:"south", south:"north", east:"west", west:"east" })[dir] || "south";
-      const gap = M.clamp(Math.min(bw, bh) * 0.26, 70, 130);
+      const opposite = ({ north:"south", south:"north", east:"west", west:"east" })[doorSide];
+      const doors = def.doors === 2 ? [doorSide, opposite] : [doorSide];
       const side = (x0, y0, len, horiz, door) => {
-        if(!door){ horiz ? addWall(x0, y0, len, th) : addWall(x0, y0, th, len); return; }
+        if(!door){ horiz ? addWall(x0, y0, len, th, hgt, style) : addWall(x0, y0, th, len, hgt, style); return; }
         const c = (horiz ? x0 : y0) + len / 2, g0 = c - gap / 2, g1 = c + gap / 2;
         if(horiz){
-          addWall(x0, y0, Math.max(1, g0 - x0), th);
-          addWall(g1, y0, Math.max(1, x0 + len - g1), th);
+          addWall(x0, y0, Math.max(1, g0 - x0), th, hgt, style);
+          addWall(g1, y0, Math.max(1, x0 + len - g1), th, hgt, style);
         } else {
-          addWall(x0, y0, th, Math.max(1, g0 - y0));
-          addWall(x0, g1, th, Math.max(1, y0 + len - g1));
+          addWall(x0, y0, th, Math.max(1, g0 - y0), hgt, style);
+          addWall(x0, g1, th, Math.max(1, y0 + len - g1), hgt, style);
         }
       };
-      side(bx, by, bw, true, doorSide === "north");
-      side(bx, by + bh - th, bw, true, doorSide === "south");
-      side(bx, by, bh, false, doorSide === "west");
-      side(bx + bw - th, by, bh, false, doorSide === "east");
+      side(bx, by, bw, true, doors.indexOf("north") >= 0);
+      side(bx, by + bh - th, bw, true, doors.indexOf("south") >= 0);
+      side(bx, by, bh, false, doors.indexOf("west") >= 0);
+      side(bx + bw - th, by, bh, false, doors.indexOf("east") >= 0);
+      /* 2D 室内结构差异：纯视觉 rect，不参与碰撞 */
+      const d = def.decor;
+      R.roomDecor.push({ room:rid, t:d, x:bx + th + 12, y:by + th + 12,
+        w:Math.max(20, bw - th*2 - 24), h:Math.max(20, bh - th*2 - 24) });
       R.containers.push({ x:bx + bw * 0.5, y:by + bh * 0.55, tier:1, kind:"random",
         searched:false, drop:null, gen:true });
       bN++;

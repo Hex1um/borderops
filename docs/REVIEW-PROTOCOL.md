@@ -260,3 +260,17 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 
 #### # Verdict（终审）
 - 通过。
+
+### v0.46.1 — 2026-12-16　新战区建筑风格与高度随机化
+
+#### # Static（静态）
+- 检查面：world-pack 风格归一化、world-prompt 提示词、world-gen hgt/门数/roomDecor、verify 第 71 组。
+- 就地修复：建筑 style 六类，墙高 86~310、墙厚/门数/室内结构随风格变化。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：`verify` 1343 passed / 0 failed；实机确认 40 种墙高、6 种风格；e2e 42/42。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。

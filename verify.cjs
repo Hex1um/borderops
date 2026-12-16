@@ -4695,6 +4695,35 @@ check('远处枪声按距离连续衰减 + 低通降调（非布尔开关）',
   && /typeof opts\.dist==="number"/.test(__util70) && /const tone=1 - 0\.42\*k/.test(__util70)
   && /dist:dd/.test(__c3_70)?1:0, 1, 0.001);
 
+console.log('');
+console.log('=== 71. v0.46.1（建筑风格与高度随机化）===');
+const __b71=JSON.parse(G(`JSON.stringify((()=>{
+  const p=WorldPack.fallbackPack({seed:'styles71',direction:'north',seq:1});
+  const n=WorldPack.normalizePack({name:'x',theme:'ruins',buildings:[[100,100,120,120,'tower'],[200,200,120,120,'bad'],[300,300,120,120,'ruin']]});
+  return { styles:p.buildings.map(b=>b[4]), sizes:p.buildings.map(b=>b[2]+'x'+b[3]),
+    normalized:n.buildings.map(b=>b[4]) };
+})())`));
+const __uniq71=a=>Array.from(new Set(a)).length;
+check('备用生成建筑风格≥4种且尺寸不单一，非法 style 收口为 shed',
+  (__uniq71(__b71.styles)>=4 && __uniq71(__b71.sizes)>=6
+    && __b71.normalized[0]==='tower' && __b71.normalized[1]==='shed' && __b71.normalized[2]==='ruin')?1:0, 1, 0.001);
+const __h71=JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+    extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[], player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'styles71',direction:'north',seq:1}),
+    {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+  return { heights:Array.from(new Set(fake.walls.filter(w=>w.gen&&w.hgt).map(w=>w.hgt))),
+    styles:Array.from(new Set(fake.roomRects.filter(r=>r.gen).map(r=>r.style))),
+    decor:fake.roomDecor.length };
+})())`));
+check('新战区墙体高度种类≥6、建筑风格≥4、室内结构已生成',
+  (__h71.heights.length>=6 && __h71.styles.length>=4 && __h71.decor>=20)?1:0, 1, 0.001);
+check('提示词要求建筑风格枚举与高度差异',
+  /warehouse\/tower\/bunker\/shed\/ruin\/hall/.test(__wpromptSrc)
+  && /不同风格尺寸与高度必须明显不同/.test(__wpromptSrc)?1:0, 1, 0.001);
+
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
  * 某段实现或文案是否仍在的「源码护栏」（对重命名、重构脆弱）。把两者的数量分开

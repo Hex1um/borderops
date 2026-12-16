@@ -17,7 +17,7 @@ const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区�
   "lore": "40~70 字，写给下一片区域的线索/传闻/未解之谜",
   "nextHint": "20 字以内，建议下一片区域延续的方向或主题线索",
   "landmarks": [["地标名", x, y], ...],
-  "buildings": [[x, y, w, h], ...],
+  "buildings": [[x, y, w, h, "style"], ...],
   "roads": [[x, y, w, h], ...],
   "props": [[x, y, "kind"], ...],
   "containers": [[x, y, tier, "kind"], ...],
@@ -35,7 +35,7 @@ const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区�
 
 数量要求（必须一次性输出大量内容，尽量接近上限，平台限流很紧）：
 - landmarks：10~12 个（地标名原创、有辨识度）
-- buildings：18~26 个（w,h 60~220；聚落/工厂/营地/仓库/站台等成片，不要全是孤零零小方块）
+- buildings：18~26 个（w,h 60~220；第 5 项 style 只能是 warehouse/tower/bunker/shed/ruin/hall；不同风格尺寸与高度必须明显不同，不要所有建筑同宽同高同形）
 - roads：8~12 条（贯通区域、连接建筑群与进入侧；宽或高至少 36，便于玩家绕行与回程）
 - props：100~150 个（kind 只能是：container, truck, barrier, crate, pipe, rock, bush, scrap, shelf, table, machine, sandbag, locker, tree）
 - containers：70~90 个（tier 1~3；kind 只能是：weapon, medical, armor, random, locked）

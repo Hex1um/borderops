@@ -18,6 +18,7 @@
   const DECOR_TYPES = ["grass","rock","oil","stain","crack","blood"];
   const SHOP_KINDS = ["gun","mat","rec","black"];
   const GADGET_KINDS = ["med","ammo","siren"];
+  const BUILDING_STYLES = ["warehouse","tower","bunker","shed","ruin","hall"];
 
   const REGION_NAMES = [
     "锈蚀堤岸","雾锁林场","塌陷矿道","断桥哨站","荒废车站","沙埋货场","冷库废墟","旧灯塔岬",
@@ -77,7 +78,8 @@
       if(!a) continue;
       const x = clampInt(a[0], 20, 900, 100), y = clampInt(a[1], 20, 900, 100);
       const w = clampInt(a[2], 50, 220, 120), h = clampInt(a[3], 50, 220, 120);
-      pack.buildings.push([x, y, Math.min(w, 980 - x), Math.min(h, 980 - y)]);
+      const style = oneOf(cleanStr(a[4], 12), BUILDING_STYLES, "shed");
+      pack.buildings.push([x, y, Math.min(w, 980 - x), Math.min(h, 980 - y), style]);
     }
     for(const it of arr(raw.roads).slice(0, 14)){
       const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x, it.y, it.w, it.h] : null);
@@ -202,12 +204,18 @@
     /* 地标 12 个 */
     for(let i=0;i<12;i++) pack.landmarks.push([LANDMARK_WORDS[(i + seed) % LANDMARK_WORDS.length] + "·" + (i+1), ri(rnd, 90, 900), ri(rnd, 90, 900)]);
     /* 建筑 24 个：6×4 网格抖动，覆盖整条横带 */
+    const BSTYLE={
+      warehouse:[150,220, 80,130], tower:[70,112, 70,112], bunker:[110,165, 90,145],
+      shed:[58,100, 58,98], ruin:[95,170, 80,150], hall:[175,220, 130,200],
+    };
     for(let gy=0; gy<4; gy++){
       for(let gx=0; gx<6; gx++){
-        const w = ri(rnd, 72, 118), h = ri(rnd, 72, 120);
-        const cellW = 160, x = 22 + gx*cellW + ri(rnd, 0, Math.max(1, cellW - w - 8));
-        const y = 36 + gy*235 + ri(rnd, 0, Math.max(1, 235 - h - 10));
-        pack.buildings.push([clampInt(x, 24, 978 - w, 60), clampInt(y, 24, 978 - h, 60), w, h]);
+        const style = pick(rnd, BUILDING_STYLES), rg = BSTYLE[style];
+        const w = ri(rnd, rg[0], rg[1]), h = ri(rnd, rg[2], rg[3]);
+        const cellW = 160, jitterX = ri(rnd, -18, 18), jitterY = ri(rnd, -16, 16);
+        const x = 22 + gx*cellW + jitterX + ri(rnd, 0, Math.max(1, cellW - w - 8));
+        const y = 36 + gy*235 + jitterY + ri(rnd, 0, Math.max(1, 235 - h - 10));
+        pack.buildings.push([clampInt(x, 24, 978 - w, 60), clampInt(y, 24, 978 - h, 60), w, h, style]);
       }
     }
     /* 道路：4 横 5 纵，贯通整片区域 */
