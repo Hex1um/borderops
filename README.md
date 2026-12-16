@@ -85,7 +85,7 @@ git checkout main
 
 ```sh
 npm start          # 等价于 node server.js，默认 3000 端口
-npm run verify     # 无浏览器逻辑回归（68 组 / 1335 条断言：减伤 / 弹种 / 护盾 / 经济 / 联机净化 / 存档迁移 / 文案护栏 / POI 主题装饰）
+npm run verify     # 无浏览器逻辑回归（69 组 / 1337 条断言：减伤 / 弹种 / 护盾 / 经济 / 联机净化 / 存档迁移 / 文案护栏 / POI 主题装饰）
 npm run bump -- 0.36.4  # 一条命令升版（package.json / CFG.version / index.html ?v= / WIKI），
                    # 改完自动跑 check 自证；不用再手工同步三处
 npm run check      # 校验版本号三处同步 + 脚本缓存串 + README 目录表（无需安装依赖）
