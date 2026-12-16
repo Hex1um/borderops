@@ -517,7 +517,7 @@ function raidBuybackBuy(stash, idx, now){
  *   · 守卫强度随出现时间上涨：血量乘区 1.0→1.35（16 分钟封顶）、精英 1→2 名；
  *   · 联机：禁区生成两端确定性（seed 派生 LCG，同 _surge 约束）；解锁判定房主权威，
  *     客户端经 zoneclear 事件同步（sanitize CLIENT_EVENT_TYPES + net.js host 校验）。
- *   ⚠️ toy 分支须把「风盲之地」改名为「风暴禁区」（无主之地3 专有地名，合规红线）。
+ *   ⚠️ toy 分支须按 check_version 词表改用合规原创地名（无主之地3 专有地名，合规红线）。
  * ========================================================================= */
 const RAID_WB_TRIGGER = 240;            // 局内 4 分钟出现
 const RAID_WB_SQUAD   = "windblind";
