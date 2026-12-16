@@ -150,7 +150,7 @@ Toy 是纯静态托管，不需要 `server.js`；联机会自动退到 WebRTC P2
 | `fixtures/legacy-saves.json` | 旧存档迁移回归固定样本（verify 组 32 读取） |
 | `check_version.js` | 版本一致性与缓存串校验（`npm run check`） |
 | `src/*.js` 其余 | 通用引擎层与附属模式 |
-| `verify.cjs` | vm 沙箱逻辑回归（`npm run verify`，1335 项断言） |
+| `verify.cjs` | vm 沙箱逻辑回归（`npm run verify`，1337 项断言） |
 | `tools/bump_version.cjs` | 一条命令升版并把四处版本号同步（`npm run bump -- x.y.z`） |
 | `tools/e2e.cjs` | 浏览器冒烟运行器：随机端口起 server.js、等 `/api/ping`、跑完收尸（`npm run test:e2e`，找不到 Edge 时用自带 chromium） |
 | `playwright_smoke.py` / `probe_mechanics.py` | 真实浏览器冒烟（42 项断言）与只读机制体检 |

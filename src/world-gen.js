@@ -273,6 +273,31 @@ const WorldGen = {
     const innerW = Math.max(1, area.w - padX * 2), innerH = Math.max(1, area.h - padY * 2);
     const X = v => area.x + padX + (M.clamp(Number(v) || 0, 0, 1000) / 1000) * innerW;
     const Y = v => area.y + padY + (M.clamp(Number(v) || 0, 0, 1000) / 1000) * innerH;
+    /* v0.45.0：北/南侧新战区是 13000×6400 的整条横带，东/西侧是 6400×9600。
+       原先整条只铺一份「6400 级别」内容 → 密度被摊薄，看着空旷。
+       现在按每 6400px 一个子区重复填充（横带 2 份，纵带 2 份），相邻子区镜像避免机械重复。 */
+    const tilesX = area.w > this.SECTOR_SIZE * 1.25 ? 2 : 1;
+    const tilesY = area.h > this.SECTOR_SIZE * 1.25 ? 2 : 1;
+    const tn = (v, i, n, flip) => {
+      const q = M.clamp(Number(v) || 0, 0, 1000) / 1000;
+      return M.clamp((i + (flip ? 1 - q : q)) / n * 1000, 0, 1000);
+    };
+    const ts = (v, n) => M.clamp((Number(v) || 0) / n, 1, 1000);
+    const tiled = { landmarks:[], buildings:[], roads:[], props:[], containers:[], enemies:[], decor:[] };
+    for(let ty=0; ty<tilesY; ty++){
+      for(let tx=0; tx<tilesX; tx++){
+        const fx = (tx + ty) % 2 === 1, fy = ty % 2 === 1;
+        const pt = (a)=>[tn(a[0],tx,tilesX,fx), tn(a[1],ty,tilesY,fy)].concat(a.slice(2));
+        tiled.landmarks.push(...pack.landmarks.map(pt));
+        tiled.buildings.push(...pack.buildings.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),ts(a[2],tilesX),ts(a[3],tilesY)]));
+        tiled.roads.push(...pack.roads.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),ts(a[2],tilesX),ts(a[3],tilesY)]));
+        tiled.props.push(...pack.props.map(pt));
+        tiled.containers.push(...pack.containers.map(pt));
+        tiled.enemies.push(...pack.enemies.map(pt));
+        tiled.decor.push(...pack.decor.map(pt));
+      }
+    }
+    const src = tiled;
     const p = R.player;
     const nearPlayer = (x, y, d) => !!(p && Math.hypot(x - p.x, y - p.y) < d);
     R.walls = R.walls || []; R.roomRects = R.roomRects || []; R.roads = R.roads || [];
@@ -285,8 +310,8 @@ const WorldGen = {
       if(w < 2 || h < 2) return;
       R.walls.push({ x, y, w, h, kind:"wall", gen:true });
     };
-    for(let i=0; i<pack.buildings.length; i++){
-      const b = pack.buildings[i];
+    for(let i=0; i<src.buildings.length; i++){
+      const b = src.buildings[i];
       const bw = M.clamp((b[2] / 1000) * innerW, 130, innerW * 0.48);
       const bh = M.clamp((b[3] / 1000) * innerH, 130, innerH * 0.48);
       const bx = M.clamp(X(b[0]), area.x + 40, area.x + area.w - bw - 40);
@@ -318,7 +343,7 @@ const WorldGen = {
     }
 
     /* ---- 道路 ---- */
-    for(const rd of pack.roads){
+    for(const rd of src.roads){
       R.roads.push({ x:X(rd[0]), y:Y(rd[1]), w:Math.max(24, (rd[2] / 1000) * innerW),
         h:Math.max(24, (rd[3] / 1000) * innerH), gen:true });
     }
@@ -331,7 +356,7 @@ const WorldGen = {
       return t ? Object.assign({}, t) : (list[0] ? Object.assign({}, list[0]) : null);
     };
     let pN = 0;
-    for(const pr of pack.props){
+    for(const pr of src.props){
       const t = tplOf(pr[2]); if(!t) continue;
       const cx = X(pr[0]), cy = Y(pr[1]);
       const px = cx - t.w / 2, py = cy - t.h / 2;
@@ -344,7 +369,7 @@ const WorldGen = {
 
     /* ---- 箱子 ---- */
     let cN = 0;
-    for(const c of pack.containers){
+    for(const c of src.containers){
       const cx = X(c[0]), cy = Y(c[1]);
       if(nearPlayer(cx, cy, 150)) continue;
       const kind = c[3], tier = c[2];
@@ -360,8 +385,8 @@ const WorldGen = {
     if(canSpawn && typeof RaidOperator === "function"){
       const colors = ["#e06a4a","#e0b84a","#b06ae0","#4ae0a0","#e04a8a","#7a9be0","#d0d04a","#4ac0d0","#d06a6a"];
       const names = ["流浪者","拾荒客","哨兵","工头","夜行者","旧军","护林员","信号员"];
-      for(let i=0; i<pack.enemies.length; i++){
-        const e = pack.enemies[i];
+      for(let i=0; i<src.enemies.length; i++){
+        const e = src.enemies[i];
         const cls = e[2] === "scav" ? "scav" : "pmc";
         const arch = e[3] || "";
         const elite = !!e[4];
@@ -415,7 +440,7 @@ const WorldGen = {
 
     /* ---- 装饰 decals ---- */
     if(R.decals){
-      for(const d of pack.decor){
+      for(const d of src.decor){
         const x = X(d[0]), y = Y(d[1]), t = d[2];
         if(t === "grass") R.decals.push({ t:"grass", x, y, r:14 + (x % 9) });
         else if(t === "rock") R.decals.push({ t:"rocklet", x, y, r:7 + (y % 5) });
@@ -427,7 +452,7 @@ const WorldGen = {
     }
 
     /* ---- 地标加入巡逻点（AI 漫游也会覆盖新战区） ---- */
-    for(const l of pack.landmarks){
+    for(const l of src.landmarks){
       R.patrolPts.push([X(l[1]), Y(l[2])]);
     }
 
