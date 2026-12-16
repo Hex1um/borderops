@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.37.8 — 2026-12-16
+
+**同步 main v0.45.0：新战区按子区加密、结算距离按 30px≈1m 换算。**
+
+- 因上一版审核因 `missing_permission: external_service_access` 被驳回，Toy 版移除云后端与 Pollinations 调用，
+  改为本地确定性生成 + 世界记忆链（无外部网络请求），保留全部玩法。
+- 新战区落地 48 建筑 / 290 地物 / 170 箱 / 136 敌人；宣传片使用连续实机游玩录像。
+- 门禁：verify / check / eslint / e2e 全过；重新打包 `dist/borderops-toy-v0.37.8.zip`。
+
+
 ## v0.37.7 — 2026-12-15
 
 **同步 main v0.44.1：第一人称枪改为朝前透视缩短的顶面枪模。**

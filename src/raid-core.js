@@ -1806,7 +1806,7 @@ const Raid = {
     return {
       name: a ? (a.name||label||"未知目标") : "",
       label,
-      dist: a ? Math.round(M.dist(p.x,p.y,a.x,a.y)) : 0,
+      dist: a ? Math.round(M.dist(p.x,p.y,a.x,a.y) / 30) : 0,   // v0.45.0：30px≈1m，此前 px 当 m 虚高
       hits: target.hitN||0,
       /* 累计伤害按「实际能打掉的血量」封顶：原始累加会把溢出伤害也算进去，
          结算页出现「-100039」这种数字只会让人困惑，读起来也不像撤离区。 */

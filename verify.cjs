@@ -4011,7 +4011,7 @@ const __recap = JSON.parse(G(`JSON.stringify(Raid._deathRecap(
   { name:"Slick", cls:"pmc", arch:null, bounty:false, x:42, y:0, affixNames:["迅猛"] },
   { name:"AK-74N" }))`));
 check('死亡回放字段完整（'+__recap.dist+'m / '+__recap.hits+' 次 / -'+__recap.dmg+'）',
-  (__recap.name==="Slick" && __recap.dist===42 && __recap.hits===3 && __recap.dmg===137)?1:0, 1, 0.001);
+  (__recap.name==="Slick" && __recap.dist===1 && __recap.hits===3 && __recap.dmg===137)?1:0, 1, 0.001);
 
 /* ---------------- 59. v0.40.0：冲锋枪手感 / 回收收购单 / 契约扩展 ---------------- */
 console.log('\n=== 59. v0.40.0（冲锋枪手感 / 回收收购单 / 契约扩展）===');
@@ -4649,6 +4649,18 @@ check('新增音效：脚步/抛壳/心跳/环境风声 全部接入',
 check('2D 动效：行走扬尘 + 开火抛壳；3D：浮尘 + 待机呼吸 + 单位枪口火光',
   /行走扬尘/.test(__art44) && /开火抛壳/.test(__art44) && /_motes\(ctx, w, h\)/.test(__fp44)
   && /Math\.sin\(t\*1\.35\)\*2\.0/.test(__fp44) && /3D 敌人 \/ 队友开火枪口闪光/.test(__fp44)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 69. v0.45.0（新战区加密 / 距离米数修正）===');
+check('结算距离按 30px/m 换算，不再把世界像素当米',
+  /30px≈1m/.test(fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8'))
+  && /M\.dist\(p\.x,p\.y,a\.x,a\.y\) \/ 30/.test(fs.readFileSync(path.join(SRC,'raid-core.js'),'utf8'))?1:0, 1, 0.001);
+const __wg45 = fs.readFileSync(path.join(SRC,'world-gen.js'),'utf8');
+check('宽/高超过 8000px 的新战区按两个子区铺内容（消除空旷）',
+  /tilesX = area\.w > this\.SECTOR_SIZE \* 1\.25 \? 2 : 1/.test(__wg45)
+  && /tilesY = area\.h > this\.SECTOR_SIZE \* 1\.25 \? 2 : 1/.test(__wg45)
+  && /const src = tiled/.test(__wg45)
+  && /tiled\.props\.push/.test(__wg45) && /for\(const pr of src\.props\)/.test(__wg45)?1:0, 1, 0.001);
 
 console.log('');
 console.log('=== 67. toy（v0.37.4：玩法与 main 对齐 + B站账号/云存档/排行榜保留）===');
