@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.46.0 — 2026-12-16
+
+**新战区补齐撤离点、Boss、商店与可交互设施；远处枪声按真实距离连续衰减。**
+
+- `WorldPack` / `WorldPrompt`：新增 `extracts`（2~3 开放撤离点）、`shops`（gun/mat/rec/black）、
+  `gadgets`（med/ammo/siren）字段；`enemies.elite=2` 表示 Boss，每片 1~2 个，校验上限 2。
+- `WorldGen.applyPack`：把新字段落地为 Raid 的 `extracts/shops/gadgets/ops`；撤离点全开、商店带真实库存、
+  交互设施使用现有 E 键逻辑；Boss 有首领名、更高血甲与高级武器，沿用 v0.42 的低掉率。
+- 枪声：`SFX.shoot({dist})` 用真实距离连续计算低通频率、音量、音高与尾音；1500px 处约 465Hz / 42% 音量，
+  并补一条低频闷响。AI 开火传入实际距离。
+- 门禁：check / verify **1340 passed**（第 70 组）/ eslint 0。
+
+
 ## v0.45.0 — 2026-12-16
 
 **修新战区空旷与结算米数虚高；宣传片改为连续实机游玩录像。**

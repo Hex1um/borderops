@@ -35,6 +35,9 @@
   "props": [[x, y, "kind"], ...],
   "containers": [[x, y, tier, "kind"], ...],
   "enemies": [[x, y, "cls", "arch", elite], ...],
+  "extracts": [[x, y, w, h, "撤离点名"], ...],
+  "shops": [[x, y, "kind"], ...],
+  "gadgets": [[x, y, "kind", "设施名"], ...],
   "decor": [[x, y, "type"], ...]
 }
 
@@ -49,7 +52,10 @@
 - roads：8~12 条（贯通区域、连接建筑群与进入侧；宽或高至少 36，便于玩家绕行与回程）
 - props：100~150 个（kind 只能是：container, truck, barrier, crate, pipe, rock, bush, scrap, shelf, table, machine, sandbag, locker, tree）
 - containers：70~90 个（tier 1~3；kind 只能是：weapon, medical, armor, random, locked）
-- enemies：55~75 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0 或 1；elite 不超过总数的 8%，wraith/broodmother 各不超过 2 个）
+- enemies：55~75 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0/1/2，1=精锐不超过 8%，2=Boss 只放 1~2 个；wraith/broodmother 各不超过 2 个）
+- extracts：2~3 个（w 80~220、h 70~180，是开放撤离区，不要贴边；名字原创）
+- shops：1~2 个（kind 只能是 gun、mat、rec、black；放在道路旁或建筑外，不要堵门）
+- gadgets：2~4 个（kind 只能是 med、ammo、siren；是可交互设施，放在建筑外/道路旁）
 - decor：30~50 个（type 只能是：grass, rock, oil, stain, crack, blood）
 
 玩法与布局要求：
@@ -74,5 +80,8 @@
 | `roads` | `[[x, y, w, h], ...]` 8~12 条 |
 | `props` | `[[x, y, kind], ...]` 100~150 个；kind 白名单见提示词 |
 | `containers` | `[[x, y, tier, kind], ...]` 70~90 个；`locked` 会映射成上锁保险箱 |
-| `enemies` | `[[x, y, cls, arch, elite], ...]` 55~75 个；`wraith/broodmother` 最多 2 个 |
+| `enemies` | `[[x, y, cls, arch, elite], ...]` 55~75 个（elite=2 是 Boss，1~2 个）；`wraith/broodmother` 最多 2 个 |
+| `extracts` | `[[x, y, w, h, 名称], ...]` 2~3 个开放撤离点 |
+| `shops` | `[[x, y, kind], ...]` 1~2 个商店，kind=gun/mat/rec/black |
+| `gadgets` | `[[x, y, kind, 名称], ...]` 2~4 个可交互设施，kind=med/ammo/siren |
 | `decor` | `[[x, y, type], ...]` 30~50 个纯装饰 |

@@ -16,6 +16,8 @@
   const ENEMY_CLASSES = ["pmc","scav"];
   const ENEMY_ARCHS = ["", "sniper","medic","shieldbearer","wraith","broodmother"];
   const DECOR_TYPES = ["grass","rock","oil","stain","crack","blood"];
+  const SHOP_KINDS = ["gun","mat","rec","black"];
+  const GADGET_KINDS = ["med","ammo","siren"];
 
   const REGION_NAMES = [
     "锈蚀堤岸","雾锁林场","塌陷矿道","断桥哨站","荒废车站","沙埋货场","冷库废墟","旧灯塔岬",
@@ -60,6 +62,7 @@
       lore: cleanStr(raw.lore, 160),
       nextHint: cleanStr(raw.nextHint, 60),
       landmarks: [], buildings: [], roads: [], props: [], containers: [], enemies: [], decor: [],
+      extracts: [], shops: [], gadgets: [],
     };
     for(const it of arr(raw.landmarks).slice(0, 14)){
       let name = "", x = NaN, y = NaN;
@@ -95,7 +98,7 @@
       const kind = oneOf(cleanStr(a[3], 16), CONTAINER_KINDS, "random");
       pack.containers.push([clampInt(a[0], 20, 980, 500), clampInt(a[1], 20, 980, 500), clampInt(a[2], 1, 3, 1), kind]);
     }
-    let archHeavy = 0;
+    let archHeavy = 0, bossN = 0;
     for(const it of arr(raw.enemies).slice(0, 105)){
       const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x, it.y, it.cls, it.arch, it.elite] : null);
       if(!a) continue;
@@ -105,8 +108,27 @@
         if(archHeavy >= 2) arch = "";
         else if(arch) archHeavy++;
       }
-      const elite = (Number(a[4]) === 1 || a[4] === true || a[4] === "1") ? 1 : 0;
+      let elite = clampInt(a[4], 0, 2, 0);
+      if(elite === 2){ if(bossN >= 2) elite = 1; else bossN++; }
       pack.enemies.push([clampInt(a[0], 20, 980, 500), clampInt(a[1], 20, 980, 500), cls, arch, elite]);
+    }
+    /* v0.46.0：撤离点 / 商店 / 可交互设施 */
+    for(const it of arr(raw.extracts).slice(0, 6)){
+      const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x,it.y,it.w,it.h,it.name] : null);
+      if(!a) continue;
+      pack.extracts.push([clampInt(a[0],40,960,500), clampInt(a[1],40,960,500),
+        clampInt(a[2],80,220,130), clampInt(a[3],70,180,100), cleanStr(a[4],18)]);
+    }
+    for(const it of arr(raw.shops).slice(0, 5)){
+      const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x,it.y,it.kind] : null);
+      if(!a) continue;
+      pack.shops.push([clampInt(a[0],40,960,500), clampInt(a[1],40,960,500), oneOf(cleanStr(a[2],8),SHOP_KINDS,"gun")]);
+    }
+    for(const it of arr(raw.gadgets).slice(0, 8)){
+      const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x,it.y,it.kind,it.label] : null);
+      if(!a) continue;
+      pack.gadgets.push([clampInt(a[0],40,960,500), clampInt(a[1],40,960,500),
+        oneOf(cleanStr(a[2],8),GADGET_KINDS,"med"), cleanStr(a[3],20)]);
     }
     for(const it of arr(raw.decor).slice(0, 70)){
       const a = Array.isArray(it) ? it : (it && typeof it === "object" ? [it.x, it.y, it.type] : null);
@@ -120,13 +142,15 @@
     return {
       landmarks: pack.landmarks.length, buildings: pack.buildings.length, roads: pack.roads.length,
       props: pack.props.length, containers: pack.containers.length, enemies: pack.enemies.length,
-      decor: pack.decor.length,
+      decor: pack.decor.length, extracts: pack.extracts.length, shops: pack.shops.length,
+      gadgets: pack.gadgets.length, bosses: pack.enemies.filter(e => Number(e[4]) === 2).length,
     };
   }
   function isRich(pack){
     if(!pack) return false;
     const c = counts(pack);
-    return c.buildings >= 4 && c.containers >= 10 && c.enemies >= 10 && c.props >= 20;
+    return c.buildings >= 4 && c.containers >= 10 && c.enemies >= 10 && c.props >= 20
+      && c.extracts >= 1 && c.shops >= 1 && c.gadgets >= 1 && c.bosses >= 1;
   }
 
   /* 字符串哈希 → 32 位种子 */
@@ -173,6 +197,7 @@
       lore: (historyText ? "顺着上一片区域的线索继续向前：" : LORE_LINES[seed % LORE_LINES.length]) + "（" + name + "）",
       nextHint: "下一片可沿" + dirLabel + "继续深入" + THEME_NAMES[pick(rnd, THEMES)],
       landmarks: [], buildings: [], roads: [], props: [], containers: [], enemies: [], decor: [],
+      extracts: [], shops: [], gadgets: [],
     };
     /* 地标 12 个 */
     for(let i=0;i<12;i++) pack.landmarks.push([LANDMARK_WORDS[(i + seed) % LANDMARK_WORDS.length] + "·" + (i+1), ri(rnd, 90, 900), ri(rnd, 90, 900)]);
@@ -232,9 +257,20 @@
       let arch = "";
       if(rnd() < 0.10) arch = pick(rnd, ["sniper","medic","shieldbearer"]);
       else if(rnd() < 0.022) arch = pick(rnd, ["wraith","broodmother"]);
-      const elite = (cls === "pmc" && rnd() < 0.07) ? 1 : 0;
+      let elite = (cls === "pmc" && rnd() < 0.07) ? 1 : 0;
+      if(i === 6){ elite = 2; arch = "shieldbearer"; }
+      else if(i === 38){ elite = 2; arch = "wraith"; }
       pack.enemies.push([clampInt(x, 20, 980, 500), clampInt(y, 20, 980, 500), cls, arch, elite]);
     }
+    /* v0.46.0：撤离点 2 个 / 商店 2 个 / 可交互设施 5 个 */
+    const exA = pack.landmarks[0], exB = pack.landmarks[Math.floor(pack.landmarks.length/2)];
+    pack.extracts.push([exA[1], exA[2], 138, 104, "前哨撤离线"]);
+    pack.extracts.push([exB[1], exB[2], 120, 96, "补给站撤离线"]);
+    pack.shops.push([ri(rnd, 180, 380), ri(rnd, 260, 520), "gun"]);
+    pack.shops.push([ri(rnd, 620, 860), ri(rnd, 560, 840), "mat"]);
+    const gpos = [[210,700,"ammo","野战弹药箱"],[760,240,"med","战地急救站"],
+                  [520,620,"siren","信号警报器"],[330,420,"med","营地医疗箱"],[880,700,"ammo","补给弹药箱"]];
+    for(const q of gpos) pack.gadgets.push([q[0],q[1],q[2],q[3]]);
     /* 装饰 50 个 */
     for(let i=0;i<50;i++) pack.decor.push([ri(rnd, 24, 976), ri(rnd, 24, 976), pick(rnd, DECOR_TYPES)]);
     return normalizePack(pack) || pack;

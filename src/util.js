@@ -343,13 +343,14 @@ const SFX = (function(){
     src.start(t0); src.stop(t0+dur+0.02);
   }
 
-  /* 每次开火一条临时总线：远处直接挂低通（高频先衰减），近处原样直连。 */
-  function shotBus(far){
+  /* v0.46.0：按真实距离连续衰减 —— 越远高频砍得越狠、整体音量越低。
+     k=0 近处原声；k=1（约 1500px）低通降到 ~465Hz、音量降至 42%，只剩闷响。 */
+  function shotBus(k){
     const c=ctx;
-    if(!far) return comp;
-    const g=c.createGain(); g.gain.value=1;
+    if(!(k > 0.01)) return comp;
+    const g=c.createGain(); g.gain.value=1 - 0.58*k;
     const lp=c.createBiquadFilter();
-    lp.type="lowpass"; lp.frequency.value=1500; lp.Q.value=0.6;
+    lp.type="lowpass"; lp.frequency.value=6200*Math.pow(0.075,k); lp.Q.value=0.7;
     g.connect(lp); lp.connect(comp);
     return g;
   }
@@ -379,16 +380,19 @@ const SFX = (function(){
       const c=ensure(); if(!c || muted) return;
       if(voices>26) return;                       // 极端连发时丢弃多余声部，避免卡顿
       const p=shotOf(typeof kind==="object"&&kind?kind.kind:kind);
-      const far=!!(opts&&opts.far);
+      const dist=(opts && typeof opts.dist==="number") ? Math.max(0,opts.dist) : ((opts&&opts.far)?900:0);
+      const k=M.clamp((dist-180)/1320, 0, 1);    // 180px 内满声，1500px 达到最远衰减
+      const far=k > 0.02 || !!(opts&&opts.far);
+      const tone=1 - 0.42*k;                      // 远处音高整体下移，变低沉
       const t=c.currentTime+0.001;
-      const j=0.94+Math.random()*0.12;            // 每发音高/频谱抖动
-      const bus=shotBus(far);
+      const j=(0.94+Math.random()*0.12)*tone;    // 每发音高/频谱抖动 + 距离降调
+      const bus=shotBus(k);
       voices++;
       const durAll=Math.max(p.tail[0], p.body[2], p.blast[2])*1000;
       setTimeout(()=>{ voices=Math.max(0,voices-1); }, Math.max(160, durAll));
       /* 远处：冲击波与爆音都被空气吃掉大半，只剩低频与长尾 —— 这是「距离感」的来源 */
-      const airK = far ? 0.45 : 1.0;
-      const tailK = far ? 1.5 : 1.0;
+      const airK = 1 - 0.72*k;                 // 远处的爆音/冲击波大幅衰减
+      const tailK = 1 + 1.3*k;                 // 尾音更长更闷，像远处回响
       // ① 冲击波：高通噪声，极短
       burst(t, p.crack[1], "highpass", p.crack[0]*j, 0.7, p.crack[2]*airK,
         { attack:0.0012, mid:0.25, midGain:0.12, bus });
@@ -401,10 +405,12 @@ const SFX = (function(){
       // ③b 一点点次低频正弦（60~100Hz），只补「推力」不构成音高
       sweep(t+0.001, p.body[0]*0.45, p.body[1]*0.5, p.body[2]*0.55, "sine", p.sub*(far?0.55:0.9));
       // ④ 尾音：房间 / 地形反射
-      burst(t+0.010, p.tail[0]*tailK, "lowpass", (far?700:1300)*j, 0.5, p.tail[1]*(far?1.15:1),
+      burst(t+0.010, p.tail[0]*tailK, "lowpass", (1300 - 900*k)*j, 0.5, p.tail[1]*(1+0.15*k),
         { attack:0.012, mid:0.4, midGain:0.45, bus });
       /* ⑤ 机件声：自动武器在 +38~52ms 有一个很轻的「咔嗒」，
             单发武器没有 —— 这一层是「真枪」与「合成枪」最容易分辨的细节。 */
+      if(k > 0.25) sweep(t+0.004, 78-22*k, 34, p.body[2]*(1+0.5*k), "sine", 0.07*k);
+      /* 远处机件“咔嗒”高频先消失 */
       const auto = (p===GUNSHOT.smg || p===GUNSHOT.rifle);
       if(auto && !far){
         const dt=0.038+Math.random()*0.014;

@@ -245,3 +245,18 @@ VibeGame 里 `prd.md`（要什么）与 `plan.md`（怎么做，含 `Runtime Sta
 #### # Verdict（终审）
 - 通过。Toy 因缺少 external_service_access 权限，需移除云后端调用后重新上传。
 
+
+### v0.46.0 — 2026-12-16　新战区完整设施 + Boss + 枪声距离衰减
+
+#### # Static（静态）
+- 检查面：world-pack 字段/校验/备用生成、world-prompt 提示词、world-gen 落地、util 枪声距离、verify 第 70 组。
+- 就地修复：新增撤离点/商店/交互设施/Boss 到数据包与落地链路；枪声从 far 布尔改成连续距离参数。
+- 发现但不修（需决策）：联机新战区实体仍未逐项同步（沿用既有边界）。
+- 判定：PASS
+
+#### # Runtime（运行时）
+- 证据：`verify` 1340 passed / 0 failed；fake applyPack 落地检查通过；实机截图待补。
+- 判定：PASS
+
+#### # Verdict（终审）
+- 通过。

@@ -215,7 +215,8 @@ const WorldGen = {
       const info = this.applyPack(R, pack, area, dir, game);
       W.lastAt = Date.now(); W.lastErr = "";
       this._toast(R, game, "新战区「" + pack.name + "」已接入：" + info.enemies + " 敌人 / " +
-        info.containers + " 箱子 / " + info.props + " 地物" + (source.indexOf("pollinations") >= 0 ? "（AI）" : "（备用生成）"));
+        info.containers + " 箱子 / " + info.props + " 地物 / " + info.extracts + " 撤离点 / " + info.shops +
+        " 商店 / " + info.gadgets + " 设施 / " + info.bosses + " Boss" + (source.indexOf("pollinations") >= 0 ? "（AI）" : "（备用生成）"));
       if(R._feed) R._feed("探索", "新战区「" + pack.name + "」——" + (pack.summary || ""), "AI 生成", false, "info");
       return pack;
     }catch(err){
@@ -283,7 +284,8 @@ const WorldGen = {
       return M.clamp((i + (flip ? 1 - q : q)) / n * 1000, 0, 1000);
     };
     const ts = (v, n) => M.clamp((Number(v) || 0) / n, 1, 1000);
-    const tiled = { landmarks:[], buildings:[], roads:[], props:[], containers:[], enemies:[], decor:[] };
+    const tiled = { landmarks:[], buildings:[], roads:[], props:[], containers:[], enemies:[], decor:[],
+                  extracts:[], shops:[], gadgets:[] };
     for(let ty=0; ty<tilesY; ty++){
       for(let tx=0; tx<tilesX; tx++){
         const fx = (tx + ty) % 2 === 1, fy = ty % 2 === 1;
@@ -295,13 +297,42 @@ const WorldGen = {
         tiled.containers.push(...pack.containers.map(pt));
         tiled.enemies.push(...pack.enemies.map(pt));
         tiled.decor.push(...pack.decor.map(pt));
+        tiled.extracts.push(...pack.extracts.map(a=>[tn(a[0],tx,tilesX,fx),tn(a[1],ty,tilesY,fy),
+          ts(a[2],tilesX),ts(a[3],tilesY),a[4]]));
+        tiled.shops.push(...pack.shops.map(pt));
+        tiled.gadgets.push(...pack.gadgets.map(pt));
       }
     }
     const src = tiled;
     const p = R.player;
     const nearPlayer = (x, y, d) => !!(p && Math.hypot(x - p.x, y - p.y) < d);
+    /* 局内商店 / 交互设施的落点：限制在本片战区内，避开墙、箱子、撤离区与已有摊位 */
+    const freeSpot = (cx, cy, r) => {
+      const cl = v => M.clamp(v, area.x + 90, area.x + area.w - 90);
+      const offs = [[0,0],[180,0],[-180,0],[0,180],[0,-180],[260,160],[-260,-160],[260,-160],[-260,160]];
+      for(const o of offs){
+        const x = cl(cx + o[0]), y = M.clamp(cy + o[1], area.y + 90, area.y + area.h - 90);
+        let bad = false;
+        for(const w of R.walls){
+          const nx=M.clamp(x,w.x,w.x+w.w), ny=M.clamp(y,w.y,w.y+w.h);
+          if((x-nx)*(x-nx)+(y-ny)*(y-ny) < (r+28)*(r+28)){ bad=true; break; }
+        }
+        if(bad) continue;
+        for(const arr of [R.containers,R.extracts,R.shops,R.gadgets]){
+          for(const it of arr){
+            const ix = (typeof it.x === "number") ? it.x : 0, iy = (typeof it.y === "number") ? it.y : 0;
+            const rr = (typeof it.r === "number") ? it.r : 60;
+            if(M.dist(x,y,ix,iy) < rr + r + 40){ bad=true; break; }
+          }
+          if(bad) break;
+        }
+        if(!bad) return { x, y };
+      }
+      return { x:cl(cx), y:M.clamp(cy, area.y + 90, area.y + area.h - 90) };
+    };
     R.walls = R.walls || []; R.roomRects = R.roomRects || []; R.roads = R.roads || [];
     R.props = R.props || []; R.containers = R.containers || []; R.ops = R.ops || []; R.decals = R.decals || [];
+    R.extracts = R.extracts || []; R.shops = R.shops || []; R.gadgets = R.gadgets || []; R.grounds = R.grounds || [];
     R.patrolPts = R.patrolPts || [];
 
     /* ---- 建筑：四周围墙 + 一个门洞 + 室内地砖 + 一个保底箱子 ---- */
@@ -379,8 +410,46 @@ const WorldGen = {
       R.containers.push(o); cN++;
     }
 
+    /* ---- v0.46.0：撤离点 / 商店 / 可交互设施 ---- */
+    let xN = 0, sN = 0, gN = 0;
+    for(let i=0; i<src.extracts.length; i++){
+      const e = src.extracts[i];
+      const ew = M.clamp((e[2] / 1000) * innerW, 120, innerW * 0.28);
+      const eh = M.clamp((e[3] / 1000) * innerH, 90, innerH * 0.28);
+      const ex = M.clamp(X(e[0]) - ew/2, area.x + 40, area.x + area.w - ew - 40);
+      const ey = M.clamp(Y(e[1]) - eh/2, area.y + 40, area.y + area.h - eh - 40);
+      if(nearPlayer(ex + ew/2, ey + eh/2, 360)) continue;
+      R.extracts.push({ id:"gen" + W.expansions + "_ex" + i, name:e[4] || "新战区撤离线",
+        x:ex, y:ey, w:ew, h:eh, need:8, cost:0, feeRate:0, closed:false,
+        note:"新战区临时撤离点 · 坚守 8 秒", gen:true });
+      xN++;
+    }
+    const SHOP_DEFS = {
+      gun:{ name:"前线枪械摊", tag:"GUNS", color:"#ffb44a" },
+      mat:{ name:"补给材料摊", tag:"MATERIALS", color:"#8fe07a" },
+      rec:{ name:"流动回收站", tag:"RECYCLE", color:"#62c8ff" },
+      black:{ name:"边境黑市", tag:"BLACK MARKET", color:"#ffd23f" },
+    };
+    for(let i=0; i<src.shops.length; i++){
+      const sh = src.shops[i], def = SHOP_DEFS[sh[2]] || SHOP_DEFS.gun;
+      const spot = freeSpot(X(sh[0]), Y(sh[1]), 70);
+      const obj = Object.assign({}, def, { id:"gen" + W.expansions + "_shop" + i,
+        x:spot.x, y:spot.y, r:66, kind:sh[2], gen:true });
+      obj.stock = (typeof R._shopStock === "function") ? R._shopStock(obj.kind) : null;
+      obj.wants = obj.stock && obj.stock.wants || null;
+      R.shops.push(obj); sN++;
+    }
+    const GADGET_LABELS = { med:"战地急救站", ammo:"野战弹药箱", siren:"信号警报器" };
+    for(let i=0; i<src.gadgets.length; i++){
+      const gd = src.gadgets[i], kind = gd[2];
+      const spot = freeSpot(X(gd[0]), Y(gd[1]), kind === "siren" ? 32 : 28);
+      R.gadgets.push({ kind, x:spot.x, y:spot.y, r:kind === "siren" ? 24 : 22,
+        label:gd[3] || GADGET_LABELS[kind] || "可交互设施", used:false, cdUntil:0, gen:true });
+      gN++;
+    }
+
     /* ---- 敌人（仅房主/单机生成） ---- */
-    let eN = 0;
+    let eN = 0, bossN = 0;
     const canSpawn = (!R.online) || (typeof Net !== "undefined" && Net.isHost);
     if(canSpawn && typeof RaidOperator === "function"){
       const colors = ["#e06a4a","#e0b84a","#b06ae0","#4ae0a0","#e04a8a","#7a9be0","#d0d04a","#4ac0d0","#d06a6a"];
@@ -389,7 +458,8 @@ const WorldGen = {
         const e = src.enemies[i];
         const cls = e[2] === "scav" ? "scav" : "pmc";
         const arch = e[3] || "";
-        const elite = !!e[4];
+        const boss = Number(e[4]) === 2;
+        const elite = Number(e[4]) >= 1;
         let x = X(e[0]), y = Y(e[1]);
         if(nearPlayer(x, y, 480) && p){
           const a = Math.atan2(y - p.y, x - p.x) || 0;
@@ -408,8 +478,8 @@ const WorldGen = {
           g = (typeof raidScavGun === "function") ? raidScavGun(RNG.ri(2, 7))
             : blGunGen(6, { type:"pistol", rarity:"green" });
         } else {
-          g = blGunGen(RNG.ri(9, 16), { type:RNG.pick(["rifle","smg","shotgun","sniper"]),
-            rarity: elite ? "purple" : "blue" });
+          g = blGunGen(RNG.ri(boss ? 16 : 9, boss ? 20 : 16), { type:RNG.pick(["rifle","smg","shotgun","sniper"]),
+            rarity: boss ? "orange" : (elite ? "purple" : "blue") });
         }
         if(!g) continue;
         g.uid = (typeof R._uid === "function") ? R._uid() : ("gw" + W.expansions + "_" + i);
@@ -421,20 +491,22 @@ const WorldGen = {
         const sp = (arch && typeof RAID_ARCH !== "undefined") ? RAID_ARCH[arch] : null;
         if(sp){ r = sp.r; speed = sp.speed; hp = Math.round(hp * sp.hpMul / 1.8); }
         if(elite){ hp = Math.round(hp * 1.35); armorTier = Math.max(armorTier, 3); helmetTier = Math.max(helmetTier, 2); }
+        if(boss){ hp = Math.round(hp * 1.9); armorTier = Math.max(armorTier, 4); helmetTier = Math.max(helmetTier, 3); }
         const arDef = armorTier ? RAID_ARMORS[armorTier] : null;
         const hlDef = helmetTier ? RAID_HELMETS[helmetTier] : null;
         const op = new RaidOperator({
           id:"gen" + W.expansions + "_e" + i, cls, arch: arch || null,
-          name:(elite ? "★ " : "") + RNG.pick(names) + "·" + (i + 1),
+          name:(boss ? "★ 首领·" : (elite ? "★ " : "")) + RNG.pick(names) + "·" + (i + 1),
+          bounty:boss,
           x, y, angle:RNG.fr(0, 6.2832), r, speed, hp,
           color: colors[(i + W.expansions) % colors.length],
           gun:g,
           armor: arDef ? arDef.maxArmor : 0, dr: arDef ? arDef.dr : 0, armorTier,
           helmetArmor: hlDef ? hlDef.maxArmor : 0, helmetDr: hlDef ? hlDef.dr : 0, helmetTier,
-          smart: elite || !!arch, creds:RNG.ri(30, 140), lootLimit:6,
+          smart: elite || !!arch, creds:RNG.ri(boss ? 180 : 30, boss ? 420 : 140), lootLimit:boss ? 8 : 6,
         });
         g.ammoMag = g.mag; g.ammoRes = g.reserve;
-        R.ops.push(op); eN++;
+        R.ops.push(op); eN++; if(boss) bossN++;
       }
     }
 
@@ -466,10 +538,11 @@ const WorldGen = {
     W.expansions = (W.expansions || 0) + 1;
     W.sectors.push({ dir, area, name:pack.name, theme:pack.theme, summary:pack.summary,
       landmarks:pack.landmarks, worldLandmarks:pack.landmarks.map(l => [l[0], X(l[1]), Y(l[2])]),
-      seq:W.seq, source:W.lastSource, counts:{ buildings:bN, enemies:eN, containers:cN, props:pN } });
+      seq:W.seq, source:W.lastSource, counts:{ buildings:bN, enemies:eN, containers:cN, props:pN,
+        extracts:xN, shops:sN, gadgets:gN, bosses:bossN } });
     if(typeof R._buildNavGrid === "function"){
       try{ R._buildNavGrid(); }catch(e){ W.lastErr = "nav:" + String(e && e.message || e).slice(0, 80); }
     }
-    return { buildings:bN, enemies:eN, containers:cN, props:pN };
+    return { buildings:bN, enemies:eN, containers:cN, props:pN, extracts:xN, shops:sN, gadgets:gN, bosses:bossN };
   },
 };

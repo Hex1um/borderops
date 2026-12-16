@@ -3807,8 +3807,8 @@ check('音效分层合成（噪声 + 压缩器 + 波形整形）',
 check('开火音效按枪型分档（6 套物理参数）',
   G('Object.keys((()=>{const o={};for(const k of ["pistol","smg","rifle","shotgun","sniper","launcher"])o[k]=1;return o;})()).length')===6 &&
   /const GUNSHOT = \{/.test(fs.readFileSync(path.join(SRC,'util.js'),'utf8'))?1:0,1,0.001);
-check('AI 开火也有声音（1.5km 内）',
-  /SFX\.shoot\(sndKind, \{far:true\}\)/.test(raidSrc)?1:0,1,0.001);
+check('AI 开火也有声音（1.5km 内，按距离衰减）',
+  /SFX\.shoot\(sndKind, \{far:true, dist:dd\}\)/.test(raidSrc)?1:0,1,0.001);
 
 console.log('');
 console.log('=== 56. v0.38.0（P0/P1 修复护栏：崩溃面 / 经济不变量 / 死字段契约）===');
@@ -4661,6 +4661,39 @@ check('宽/高超过 8000px 的新战区按两个子区铺内容（消除空旷�
   && /tilesY = area\.h > this\.SECTOR_SIZE \* 1\.25 \? 2 : 1/.test(__wg45)
   && /const src = tiled/.test(__wg45)
   && /tiled\.props\.push/.test(__wg45) && /for\(const pr of src\.props\)/.test(__wg45)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 70. v0.46.0（新战区撤离点/Boss/商店/交互设施 + 枪声距离衰减）===');
+const __wp70 = JSON.parse(G(`JSON.stringify((()=>{
+  const p=WorldPack.fallbackPack({seed:'full70',direction:'north',seq:1});
+  const n=WorldPack.normalizePack({ name:'测试', theme:'ruins', enemies:[[100,100,'pmc','',2],[200,200,'pmc','',2],[300,300,'pmc','',2]] });
+  return { c:WorldPack.counts(p), bossCap:WorldPack.counts(n).bosses };
+})())`));
+check('备用包含撤离点/商店/交互设施/Boss，Boss 上限 2',
+  (__wp70.c.extracts>=2 && __wp70.c.shops>=2 && __wp70.c.gadgets>=5 && __wp70.c.bosses>=2 && __wp70.bossCap===2)?1:0, 1, 0.001);
+
+const __ap70 = JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+    extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[],
+    player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  const info=WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'full70',direction:'north',seq:1}),
+    {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+  return { info, extracts:fake.extracts.length, open:fake.extracts.filter(e=>!e.closed).length,
+    shops:fake.shops.length, gadgets:fake.gadgets.length,
+    bosses:fake.ops.filter(o=>o.bounty).length, named:fake.ops.filter(o=>o.bounty && /首领/.test(o.name)).length,
+    sector:fake.world.sectors[0] && fake.world.sectors[0].counts };
+})())`));
+check('新战区实体落地：撤离点全开 + 商店 + 可交互设施 + Boss',
+  (__ap70.extracts>=2 && __ap70.open===__ap70.extracts && __ap70.shops>=2 && __ap70.gadgets>=4
+    && __ap70.bosses>=1 && __ap70.named>=1 && __ap70.sector.extracts>=2 && __ap70.sector.bosses>=1)?1:0, 1, 0.001);
+if(!( __ap70.extracts>=2 && __ap70.shops>=2 && __ap70.bosses>=1)) console.log('   ',JSON.stringify(__ap70).slice(0,260));
+const __util70=fs.readFileSync(path.join(SRC,'util.js'),'utf8'), __c3_70=fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+check('远处枪声按距离连续衰减 + 低通降调（非布尔开关）',
+  /function shotBus\(k\)/.test(__util70) && /Math\.pow\(0\.075,k\)/.test(__util70)
+  && /typeof opts\.dist==="number"/.test(__util70) && /const tone=1 - 0\.42\*k/.test(__util70)
+  && /dist:dd/.test(__c3_70)?1:0, 1, 0.001);
 
 /* ---- 断言构成可见化（v0.26.1）----
  * verify 里混着两类断言：在 vm 中真实调用结算 / 生成逻辑的「行为断言」，和检查
