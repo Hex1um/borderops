@@ -131,7 +131,8 @@ Object.assign(Raid, {
       this.shake=Math.max(this.shake||0, kk);
     }
     else if(!sh.remote && !sh.ghost && this.player){
-      if(M.dist(sh.x,sh.y,this.player.x,this.player.y) < 1500) SFX.shoot(sndKind, {far:true});
+      const dd=M.dist(sh.x,sh.y,this.player.x,this.player.y);
+      if(dd < 1500) SFX.shoot(sndKind, {far:true, dist:dd});
     }
     // 联机：房主把 AI 开火广播给客户端（只画弹道，不重复结算伤害）
     if(this.online && typeof Net!=="undefined" && Net.isHost && !sh.isPlayer && !sh.ghost && !sh.remote)

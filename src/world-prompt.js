@@ -17,11 +17,14 @@ const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区�
   "lore": "40~70 字，写给下一片区域的线索/传闻/未解之谜",
   "nextHint": "20 字以内，建议下一片区域延续的方向或主题线索",
   "landmarks": [["地标名", x, y], ...],
-  "buildings": [[x, y, w, h], ...],
+  "buildings": [[x, y, w, h, "style"], ...],
   "roads": [[x, y, w, h], ...],
   "props": [[x, y, "kind"], ...],
   "containers": [[x, y, tier, "kind"], ...],
   "enemies": [[x, y, "cls", "arch", elite], ...],
+  "extracts": [[x, y, w, h, "撤离点名"], ...],
+  "shops": [[x, y, "kind"], ...],
+  "gadgets": [[x, y, "kind", "设施名"], ...],
   "decor": [[x, y, "type"], ...]
 }
 
@@ -32,11 +35,14 @@ const WORLD_SYSTEM_PROMPT = `你是《边境行动 BORDER OPS》的无限战区�
 
 数量要求（必须一次性输出大量内容，尽量接近上限，平台限流很紧）：
 - landmarks：10~12 个（地标名原创、有辨识度）
-- buildings：18~26 个（w,h 60~220；聚落/工厂/营地/仓库/站台等成片，不要全是孤零零小方块）
+- buildings：18~26 个（w,h 60~220；第 5 项 style 只能是 warehouse/tower/bunker/shed/ruin/hall；不同风格尺寸与高度必须明显不同，不要所有建筑同宽同高同形）
 - roads：8~12 条（贯通区域、连接建筑群与进入侧；宽或高至少 36，便于玩家绕行与回程）
 - props：100~150 个（kind 只能是：container, truck, barrier, crate, pipe, rock, bush, scrap, shelf, table, machine, sandbag, locker, tree）
 - containers：70~90 个（tier 1~3；kind 只能是：weapon, medical, armor, random, locked）
-- enemies：55~75 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0 或 1；elite 不超过总数的 8%，wraith/broodmother 各不超过 2 个）
+- enemies：55~75 个（cls 只能是 pmc 或 scav；arch 只能是 ""、sniper、medic、shieldbearer、wraith、broodmother；elite 只能是 0/1/2，1=精锐不超过 8%，2=Boss 只放 1~2 个；wraith/broodmother 各不超过 2 个）
+- extracts：2~3 个（w 80~220、h 70~180，是开放撤离区，不要贴边；名字原创）
+- shops：1~2 个（kind 只能是 gun、mat、rec、black；放在道路旁或建筑外，不要堵门）
+- gadgets：2~4 个（kind 只能是 med、ammo、siren；是可交互设施，放在建筑外/道路旁）
 - decor：30~50 个（type 只能是：grass, rock, oil, stain, crack, blood）
 
 玩法与布局要求：
@@ -74,7 +80,7 @@ function buildWorldMessages(ctx){
     lines,
     `累计统计：扩展 ${totals.expansions||0} 次 / 敌人 ${totals.enemies||0} / 箱子 ${totals.containers||0} / 地物 ${totals.props||0} / 建筑 ${totals.buildings||0}`,
     `上一次区域留下的线索/提示：${ctx.nextHint || "（无）"}`,
-    `本次要求：延续世界记忆的线索，但做出全新区域；一次性输出尽可能多的内容（45~70 敌人、50~80 箱子、70~120 地物、12~20 建筑、8~12 地标），只输出 JSON。`,
+    `本次要求：延续世界记忆的线索，但做出全新区域；一次性输出尽可能多的内容（55~75 敌人含 1~2 Boss、70~90 箱子、100~150 地物、18~26 建筑、10~12 地标、2~3 撤离点、1~2 商店、2~4 交互设施），只输出 JSON。`,
   ].join("\n");
   return [
     { role:"system", content: WORLD_SYSTEM_PROMPT },

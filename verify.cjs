@@ -3807,8 +3807,8 @@ check('音效分层合成（噪声 + 压缩器 + 波形整形）',
 check('开火音效按枪型分档（6 套物理参数）',
   G('Object.keys((()=>{const o={};for(const k of ["pistol","smg","rifle","shotgun","sniper","launcher"])o[k]=1;return o;})()).length')===6 &&
   /const GUNSHOT = \{/.test(fs.readFileSync(path.join(SRC,'util.js'),'utf8'))?1:0,1,0.001);
-check('AI 开火也有声音（1.5km 内）',
-  /SFX\.shoot\(sndKind, \{far:true\}\)/.test(raidSrc)?1:0,1,0.001);
+check('AI 开火也有声音（1.5km 内，按距离衰减）',
+  /SFX\.shoot\(sndKind, \{far:true, dist:dd\}\)/.test(raidSrc)?1:0,1,0.001);
 
 console.log('');
 console.log('=== 56. v0.38.0（P0/P1 修复护栏：崩溃面 / 经济不变量 / 死字段契约）===');
@@ -4661,6 +4661,87 @@ check('宽/高超过 8000px 的新战区按两个子区铺内容（消除空旷�
   && /tilesY = area\.h > this\.SECTOR_SIZE \* 1\.25 \? 2 : 1/.test(__wg45)
   && /const src = tiled/.test(__wg45)
   && /tiled\.props\.push/.test(__wg45) && /for\(const pr of src\.props\)/.test(__wg45)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 70. v0.46.0（新战区撤离点/Boss/商店/交互设施 + 枪声距离衰减）===');
+const __wp70 = JSON.parse(G(`JSON.stringify((()=>{
+  const p=WorldPack.fallbackPack({seed:'full70',direction:'north',seq:1});
+  const n=WorldPack.normalizePack({ name:'测试', theme:'ruins', enemies:[[100,100,'pmc','',2],[200,200,'pmc','',2],[300,300,'pmc','',2]] });
+  return { c:WorldPack.counts(p), bossCap:WorldPack.counts(n).bosses };
+})())`));
+check('备用包含撤离点/商店/交互设施/Boss，Boss 上限 2',
+  (__wp70.c.extracts>=2 && __wp70.c.shops>=2 && __wp70.c.gadgets>=5 && __wp70.c.bosses>=2 && __wp70.bossCap===2)?1:0, 1, 0.001);
+
+const __ap70 = JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+    extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[],
+    player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  const info=WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'full70',direction:'north',seq:1}),
+    {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+  return { info, extracts:fake.extracts.length, open:fake.extracts.filter(e=>!e.closed).length,
+    shops:fake.shops.length, gadgets:fake.gadgets.length,
+    bosses:fake.ops.filter(o=>o.bounty).length, named:fake.ops.filter(o=>o.bounty && /首领/.test(o.name)).length,
+    sector:fake.world.sectors[0] && fake.world.sectors[0].counts };
+})())`));
+check('新战区实体落地：撤离点全开 + 商店 + 可交互设施 + Boss',
+  (__ap70.extracts>=2 && __ap70.open===__ap70.extracts && __ap70.shops>=2 && __ap70.gadgets>=4
+    && __ap70.bosses>=1 && __ap70.named>=1 && __ap70.sector.extracts>=2 && __ap70.sector.bosses>=1)?1:0, 1, 0.001);
+if(!( __ap70.extracts>=2 && __ap70.shops>=2 && __ap70.bosses>=1)) console.log('   ',JSON.stringify(__ap70).slice(0,260));
+const __util70=fs.readFileSync(path.join(SRC,'util.js'),'utf8'), __c3_70=fs.readFileSync(path.join(SRC,'raid-core3.js'),'utf8');
+check('远处枪声按距离连续衰减 + 低通降调（非布尔开关）',
+  /function shotBus\(k\)/.test(__util70) && /Math\.pow\(0\.075,k\)/.test(__util70)
+  && /typeof opts\.dist==="number"/.test(__util70) && /const tone=1 - 0\.42\*k/.test(__util70)
+  && /dist:dd/.test(__c3_70)?1:0, 1, 0.001);
+
+console.log('');
+console.log('=== 71. v0.46.1（建筑风格与高度随机化）===');
+const __b71=JSON.parse(G(`JSON.stringify((()=>{
+  const p=WorldPack.fallbackPack({seed:'styles71',direction:'north',seq:1});
+  const n=WorldPack.normalizePack({name:'x',theme:'ruins',buildings:[[100,100,120,120,'tower'],[200,200,120,120,'bad'],[300,300,120,120,'ruin']]});
+  return { styles:p.buildings.map(b=>b[4]), sizes:p.buildings.map(b=>b[2]+'x'+b[3]),
+    normalized:n.buildings.map(b=>b[4]) };
+})())`));
+const __uniq71=a=>Array.from(new Set(a)).length;
+check('备用生成建筑风格≥4种且尺寸不单一，非法 style 收口为 shed',
+  (__uniq71(__b71.styles)>=4 && __uniq71(__b71.sizes)>=6
+    && __b71.normalized[0]==='tower' && __b71.normalized[1]==='shed' && __b71.normalized[2]==='ruin')?1:0, 1, 0.001);
+const __h71=JSON.parse(G(`JSON.stringify((()=>{
+  const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+    extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[], player:{x:6500,y:4800,alive:true}, online:false, active:true,
+    _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+  WorldGen.init(fake);
+  WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'styles71',direction:'north',seq:1}),
+    {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+  return { heights:Array.from(new Set(fake.walls.filter(w=>w.gen&&w.hgt).map(w=>w.hgt))),
+    styles:Array.from(new Set(fake.roomRects.filter(r=>r.gen).map(r=>r.style))),
+    decor:fake.roomDecor.length };
+})())`));
+check('新战区墙体高度种类≥6、建筑风格≥4、室内结构已生成',
+  (__h71.heights.length>=6 && __h71.styles.length>=4 && __h71.decor>=20)?1:0, 1, 0.001);
+check('提示词要求建筑风格枚举与高度差异',
+  /warehouse\/tower\/bunker\/shed\/ruin\/hall/.test(__wpromptSrc)
+  && /不同风格尺寸与高度必须明显不同/.test(__wpromptSrc)?1:0, 1, 0.001);
+
+const __n71=JSON.parse(G(`JSON.stringify((()=>{
+  const snap=RNG.snapshot();
+  const run=(seed)=>{
+    RNG.setSeed(seed);
+    const fake={ world:null, map:{}, walls:[], roomRects:[], roads:[], props:[], containers:[], ops:[], decals:[],
+      extracts:[], shops:[], gadgets:[], grounds:[], patrolPts:[], player:{x:6500,y:4800,alive:true}, online:false, active:true,
+      _pushProp(t,x,y){ this.props.push(Object.assign({},t,{x,y})); this.walls.push({x,y,w:t.w,h:t.h,kind:t.kind}); } };
+    WorldGen.init(fake);
+    WorldGen.applyPack(fake, WorldPack.fallbackPack({seed:'names'+seed,direction:'north',seq:1}),
+      {x:0,y:-6400,w:13000,h:6400}, 'north', null);
+    return fake.ops.filter(o=>String(o.id).indexOf('gen')===0).slice(0,24).map(o=>o.name);
+  };
+  try{ const a=run(111), b=run(222);
+    return { n:a.length, diff:a.join('|')!==b.join('|'), random:a.some(x=>!/·\\d+$/.test(x)) };
+  } finally { RNG.restoreSnap(snap); }
+})())`));
+check('新战区敌人名字随种子随机（不再固定 ·1/·2 编号）',
+  (__n71.n>=10 && __n71.diff && __n71.random)?1:0, 1, 0.001);
 
 console.log('');
 console.log('=== 67. toy（v0.37.4：玩法与 main 对齐 + B站账号/云存档/排行榜保留）===');
