@@ -158,12 +158,14 @@ else ok("LICENSE 存在");
   };
   if (IS_TOY) {
     const TOY_BAN = ["塔科夫","TARKOV","Tarkov","卡拉什尼科夫","赫克勒-科赫","莱茵金属","西格绍尔",
-      "北方工业","斯泰尔","以色列武器","图拉兵工厂","Altyn","Vulkan","AK-74","M4A1","HK 416","Saiga","KS-23","MP-133","MP5"];
+      "北方工业","斯泰尔","以色列武器","图拉兵工厂","Altyn","Vulkan","AK-74","M4A1","HK 416","Saiga","KS-23","MP-133","MP5",
+      "风盲之地"];
     const bad = hit(TOY_BAN);
     if (bad.length) fail(`toy 树出现真实枪厂/游戏名（合规红线）：${bad.slice(0, 8).join("、")}`);
     else ok("toy 树合规词表扫描通过（无真实枪厂/游戏名）");
   } else {
     const TOY_ORIGINAL = ["河谷机械","黑鸦精密","铁流重工","模块工业","长城联合","疾风制造","短刃工业","铁砧兵工厂",
+      "风暴禁区",
       "P-11","G-106","G-870","S-91"];
     const bad = hit(TOY_ORIGINAL);
     if (bad.length) fail(`main 树出现 toy 合规原创命名（疑似误 merge toy 内容）：${bad.slice(0, 8).join("、")}`);
